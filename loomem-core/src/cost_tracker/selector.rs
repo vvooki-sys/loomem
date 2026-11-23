@@ -1,11 +1,13 @@
 //! Persisted conservative charges reserve selector budget before network dispatch.
 //! Unknown usage retains its charge, including cancellation and process restarts.
-//! A model without a known price (for example a local Ollama model) costs zero,
-//! as in `CostTracker::record`: it gets no reservation and no accounting rows.
+//! An unpriced model fails closed on OpenAI, where it is billed at an unknown
+//! rate. On another provider (for example local Ollama) it costs zero: no
+//! reservation and no accounting rows. Both cases log a warning once per model.
 use anyhow::{Context, Result};
 use serde_json::Value;
 
-use super::{CostTracker, DailyCost, CF_COSTS, COST_WRITE_LOCK};
+use super::{warn_unknown_model_once, CostTracker, DailyCost, CF_COSTS, COST_WRITE_LOCK};
+use crate::llm_provider::{ResolvedProvider, BUILTIN_OPENAI, OPENAI_BASE_URL};
 
 /// Scoped accounting for a single selector invocation.
 #[derive(Clone, Copy)]
@@ -52,16 +54,31 @@ struct PricedReservation<'a> {
 
 impl<'a> SelectorAccounting<'a> {
     /// Reserve the full model context and the provider output ceiling.
-    /// For a priced model, disabled persistence or budget fails closed before
-    /// dispatch. An unpriced model costs zero and reserves nothing.
+    /// Unknown models and disabled persistence fail closed before dispatch.
     pub fn reserve(self, model: &str) -> Result<SelectorReservation<'a>> {
         let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
         self.reserve_on_day(model, &date)
     }
 
+    /// Like [`Self::reserve`], but an unpriced model on a provider other than
+    /// OpenAI costs zero and reserves nothing. OpenAI bills such a model at a
+    /// rate this table does not know, so there it still fails closed.
+    pub fn reserve_for_provider(
+        self,
+        model: &str,
+        provider: &ResolvedProvider,
+    ) -> Result<SelectorReservation<'a>> {
+        if prices(model).is_none() && !is_openai(provider) {
+            warn_unknown_model_once(model);
+            return Ok(SelectorReservation(None));
+        }
+        self.reserve(model)
+    }
+
     fn reserve_on_day(self, model: &str, date: &str) -> Result<SelectorReservation<'a>> {
         let Some(prices) = prices(model) else {
-            return Ok(SelectorReservation(None));
+            warn_unknown_model_once(model);
+            anyhow::bail!("Selector model pricing unavailable");
         };
         self.reserve_priced(model, prices, date)
             .map(|reservation| SelectorReservation(Some(reservation)))
@@ -209,6 +226,11 @@ fn prices(model: &str) -> Option<(f64, f64)> {
         "gpt-6-luna" => Some((0.10, 0.50)),
         _ => None,
     }
+}
+
+/// The built-in provider, or any provider that points at the OpenAI API.
+fn is_openai(provider: &ResolvedProvider) -> bool {
+    provider.name == BUILTIN_OPENAI || provider.base_url == OPENAI_BASE_URL
 }
 
 fn charge(input: u32, output: u32, prices: (f64, f64)) -> f64 {

@@ -87,7 +87,8 @@ pub async fn select(
         return candidates;
     };
     let body = build_request(query, reference_time, &prepared, &config.compression_model);
-    let Ok(reservation) = accounting.reserve(&config.compression_model) else {
+    let Ok(reservation) = accounting.reserve_for_provider(&config.compression_model, &provider)
+    else {
         return candidates;
     };
     let timeout = Duration::from_secs(config.timeout_secs);

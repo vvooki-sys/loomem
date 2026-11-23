@@ -121,6 +121,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offline diagnosis of holdout r5: a condition and a warning's source were
   lost. Evaluation only, needs the holdout A/B before any default change.
 
+### Fixed
+
+- The semantic evidence selector fails closed again for an unpriced model on
+  OpenAI (the built-in `openai` provider, or any provider whose `base_url` is
+  the OpenAI API), for example `gpt-5-mini`. In 0.5.5 such a model ran
+  without a selector budget reservation, but OpenAI bills it at a rate the
+  price table does not know. An unpriced model on another provider, for
+  example local Ollama, still runs for $0 without a reservation. A paid
+  gateway other than OpenAI (for example OpenRouter) with a model outside the
+  price table also runs without a selector reservation, like all other LLM
+  calls for an unknown model. The selector logs "Unknown model for cost
+  tracking" once per model, both when it skips the model and when it calls
+  it for $0.
+
+### Docs
+
+- `docs/agent-conventions.md` records the per-feature `model` inheritance as
+  the one exception to the "all settings required" rule for `config.toml`.
+
 ## [0.5.5] - 2026-11-22
 
 Everything on `main` since v0.5.4: every LLM chat call goes through the active
