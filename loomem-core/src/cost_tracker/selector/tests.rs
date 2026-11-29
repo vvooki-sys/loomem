@@ -99,12 +99,25 @@ fn unpriced_model_is_free_off_openai_and_fails_closed_on_openai() {
         // No usage, no service_tier, other model name: nothing to settle.
         assert!(reservation.reconcile(&json!({"model": "other"})).is_ok());
     }
+    // A host that only contains "openai.com" is not OpenAI.
+    for other in [
+        provider("router", "https://openai.com.router.example/v1"),
+        provider("router", "https://notopenai.com/v1"),
+    ] {
+        assert!(accounting.reserve_for_provider("unpriced", &other).is_ok());
+    }
     // OpenAI bills an unpriced model at an unknown rate: fail closed, also
     // for a provider with another name that points at the OpenAI API.
     for openai in [
         provider("openai", "https://api.openai.com/v1"),
         provider("openai", "https://proxy.example/v1"),
         provider("direct", "https://api.openai.com/v1"),
+        // Equivalent spellings that `check_base_url` accepts.
+        provider("direct", "https://api.openai.com:443/v1"),
+        provider("direct", "https://API.OpenAI.com/v1"),
+        provider("direct", "https://api.openai.com."),
+        // OpenAI data-residency endpoint.
+        provider("direct", "https://eu.api.openai.com/v1"),
     ] {
         assert!(accounting
             .reserve_for_provider("gpt-5-mini", &openai)

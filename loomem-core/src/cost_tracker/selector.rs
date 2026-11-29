@@ -230,7 +230,23 @@ fn prices(model: &str) -> Option<(f64, f64)> {
 
 /// The built-in provider, or any provider that points at the OpenAI API.
 fn is_openai(provider: &ResolvedProvider) -> bool {
-    provider.name == BUILTIN_OPENAI || provider.base_url == OPENAI_BASE_URL
+    provider.name == BUILTIN_OPENAI || is_openai_host(&provider.base_url)
+}
+
+/// Compare parsed hosts, not strings: the parser lowercases the host and
+/// drops a default port, so `https://API.openai.com:443/v1` matches too. A
+/// subdomain (for example the `eu.` data-residency endpoint) also matches.
+/// A URL that does not parse counts as OpenAI, so the check fails closed.
+fn is_openai_host(base_url: &str) -> bool {
+    let host = |raw: &str| {
+        reqwest::Url::parse(raw)
+            .ok()
+            .and_then(|url| url.host_str().map(|h| h.trim_end_matches('.').to_owned()))
+    };
+    let (Some(host), Some(openai)) = (host(base_url), host(OPENAI_BASE_URL)) else {
+        return true;
+    };
+    host == openai || host.ends_with(&format!(".{openai}"))
 }
 
 fn charge(input: u32, output: u32, prices: (f64, f64)) -> f64 {

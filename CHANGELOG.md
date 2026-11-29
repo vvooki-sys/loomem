@@ -124,8 +124,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The semantic evidence selector fails closed again for an unpriced model on
-  OpenAI (the built-in `openai` provider, or any provider whose `base_url` is
-  the OpenAI API), for example `gpt-5-mini`. In 0.5.5 such a model ran
+  OpenAI (the built-in `openai` provider, or any provider whose `base_url`
+  host is `api.openai.com` or a subdomain of it, in any letter case and with
+  or without `:443`), for example `gpt-5-mini`. In 0.5.5 such a model ran
   without a selector budget reservation, but OpenAI bills it at a rate the
   price table does not know. An unpriced model on another provider, for
   example local Ollama, still runs for $0 without a reservation. A paid
