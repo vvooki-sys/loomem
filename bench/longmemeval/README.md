@@ -529,6 +529,80 @@ python3 bench/longmemeval/stage_diagnostics.py \
   --markdown /absolute/path/report.md --format markdown
 ```
 
+## Evidence contract v3: grouped rendering and order (experimental)
+
+`qa_context_v3.pack_context_v3(records, token_budget, reader_model, order="rank")`
+is an opt-in, LLM-free packer that changes only how admitted v2 records are
+rendered and ordered for the reader. v1 and v2 stay frozen; `pack_context_v2`
+remains the default and the only packer behind the published 2026-10-29 result.
+
+- **Policy `grouped_by_source_first_fit_v1` (W1).** Admission is v2's: engine
+  rank order, first-fit, every candidate counted as the full rendered,
+  HTML-escaped context with the reader tokenizer, an oversized record skipped
+  while later records may still fit, each dropped record listed in
+  `dropped_ids` with its own token cost. The wire is a compact JSON array of
+  groups keyed by `(source_id, conversation_date)`; a group carries both once
+  and a `records` list of `record_id`, `author`, `content`, `event_date`,
+  `event_date_provenance`. `byte_start`/`byte_end` leave the reader wire only;
+  they stay in the context artifact, and `selected_ids` still name the full
+  records. A record with
+  a null `source_id` is its own singleton group. Null metadata is still written
+  literally and still costs tokens.
+- **Order switch (W2).** `order="rank"` keeps groups in first-admission order;
+  `order="chronological"` puts dated groups first by ascending
+  `conversation_date`, undated groups last in rank order, and sorts records
+  inside a group by `byte_start`. The order is applied after admission on the
+  rank rendering, so both orders admit the identical id set and isolate the
+  effect of order from the effect of content. The output records
+  `admission_context_tokens` (rank rendering) next to `context_tokens` (final
+  rendering); when the reordered rendering exceeds the budget by a shifted BPE
+  boundary, the packer raises instead of dropping a record silently.
+- **Not comparable.** A changed serialisation is a new evaluation protocol id:
+  its reader accuracy is not comparable with 85.4% without a control arm packed
+  by v2 under the same budget, reader and judge. The offline numbers below
+  measure provenance coverage only; a covered labelled turn proves presence,
+  not that the reader used it, and the reader prompt is unchanged
+  (`qa_prompts.reader_prompt_sha256()` binds it).
+
+**Offline measurement (G0, G1, W4).** `packing_coverage.py` joins the frozen
+retrieval artifacts of a run (per-question `dataset.json`, `trace.jsonl`,
+`contexts/<sha>.json`, verified with `runner_local_v2.load_context_artifact_v2`)
+with the `packing.selected_ids` of a QA run and the dataset's `has_answer`
+labels. A record with byte offsets covers a labelled turn when its range spans the
+whole turn body of the `role: content` transcript; a record without offsets (a
+session record) covers the turns it cites. Both scripts take
+`--input-normalization` (`occurrence-v1`, the default, or `none`), which must be
+the normalization the run ingested with, because session record ids depend on it. The labels are read only by these offline scripts and never reach a
+packer, selector or reader; every report holds ids and counts, no text.
+
+```sh
+python3 bench/longmemeval/context_packing_compare.py \
+  --runs-dir /absolute/path/run-directories --aggregate /absolute/path/qa-aggregate.json \
+  --budget 8000 --reader-model gpt-4.1-2025-04-14 \
+  --g0-covered 380 --g0-lost 53 --g0-macro-recall 0.8632219902574809 \
+  --output /absolute/path/report-dir
+python3 bench/longmemeval/error_stage_table.py \
+  --runs-dir /absolute/path/run-directories --aggregate /absolute/path/qa-aggregate.json \
+  --output /absolute/path/table-dir
+```
+
+G0 repacks every stored context with the unchanged v2 packer and requires
+`selected_ids`, `dropped_ids` and `context_sha256` to equal the stored packing;
+any mismatch, a stored packing whose budget, policy or tokenizer model
+contradicts the CLI values, or a missed expectation exits 2 and skips G1; a
+policy that fails to pack a question is listed under `packing_errors` and
+exits 3. G1 then packs the
+same returned records with each requested policy (`v2`, `v3_rank`,
+`v3_chronological`) and reports, overall and per question type, records
+admitted, context tokens, macro labelled-turn recall after packing, questions
+with all labelled turns present and questions losing a retrieved labelled turn,
+plus the question ids recovered or regressed against v2. `error_stage_table.py`
+assigns every incorrect answer one of four exclusive classes, tested in order:
+`abstention` (`_abs` id), `lost_in_packing`, `incomplete_retrieval`,
+`all_gold_present`; the classes locate a stage, they do not prove a cause. The
+reports for the 2026-10-29 run are committed under
+`bench/longmemeval/reports/context-packing-2026-11-29/`.
+
 ## Paid runner: semantic review phase (plan §8C)
 
 `paid_runner.py run --phase review` sends one blind audit call per pair of a
