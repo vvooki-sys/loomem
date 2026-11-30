@@ -100,6 +100,8 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(partial["reader_turn_recall"], 0.5)
         with self.assertRaises(ValueError):
             cov.question_coverage(q, records, "not-a-list")
+        with self.assertRaisesRegex(ValueError, "absent"):
+            cov.question_coverage(q, records, [records[0]["record_id"], "unknown:f9"])
 
     def test_summary_and_classes(self):
         q, records = fixture()
@@ -123,9 +125,16 @@ class CoverageTests(unittest.TestCase):
     def test_load_results_rejects_bad_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "results.jsonl"
-            row = {"question_id": "q1", "question_type": "t", "correct": True, "packing": {"selected_ids": []}}
+            row = {"question_id": "q1", "question_type": "t", "correct": True, "packing": {"selected_ids": []},
+                   "context_sha256": "0" * 64, "manifest_sha256": MANIFEST}
             path.write_text(json.dumps(row) + "\n" + json.dumps(row) + "\n")
             with self.assertRaises(ValueError):
+                cov.load_results([path])
+            path.write_text(json.dumps({key: value for key, value in row.items() if key != "context_sha256"}) + "\n")
+            with self.assertRaisesRegex(ValueError, "context_sha256"):
+                cov.load_results([path])
+            path.write_text(json.dumps({**row, "manifest_sha256": None}) + "\n")
+            with self.assertRaisesRegex(ValueError, "manifest_sha256"):
                 cov.load_results([path])
             path.write_text(json.dumps({**row, "correct": 1}) + "\n")
             with self.assertRaises(ValueError):
@@ -146,6 +155,17 @@ def write_run(root, q, records, name):
              "retrieved_ids": [r["record_id"] for r in records], "context_sha256": digest}
     (run / "trace.jsonl").write_text(json.dumps(trace) + "\n")
     return run
+
+
+def artifact_hash(q, records, manifest=MANIFEST):
+    return canonical_hash({"schema_version": 2, "question_id": q["question_id"], "manifest_sha256": manifest,
+                           "records": records})
+
+
+def bound(q, records, packing, correct=True, manifest=MANIFEST):
+    """A QA result row bound to `records` under `manifest` (a QA runner may rebind the manifest)."""
+    return {"question_id": q["question_id"], "question_type": q["question_type"], "correct": correct,
+            "packing": packing, "context_sha256": artifact_hash(q, records, manifest), "manifest_sha256": manifest}
 
 
 class ArtifactTests(unittest.TestCase):
@@ -172,11 +192,9 @@ class ArtifactTests(unittest.TestCase):
             write_run(tmp, wrong, wrong_records[:1], "run-q001")
             results = Path(tmp) / "results.jsonl"
             stored = {key: packed[key] for key in ("selected_ids", "dropped_ids", "context_sha256")}
-            rows = [{"question_id": q["question_id"], "question_type": q["question_type"], "correct": True,
-                     "packing": stored},
-                    {"question_id": "synthetic_q2", "question_type": "temporal-reasoning", "correct": False,
-                     "packing": {"selected_ids": [], "dropped_ids": [wrong_records[0]["record_id"]],
-                                 "context_sha256": "stale"}}]
+            rows = [bound(q, records, stored),
+                    bound(wrong, wrong_records[:1], {"selected_ids": [], "dropped_ids": [wrong_records[0]["record_id"]],
+                                                     "context_sha256": "stale"}, correct=False)]
             results.write_text("".join(json.dumps(row) + "\n" for row in rows))
             questions = cov.load_run_questions(tmp)[0]
             loaded = cov.load_results([results])
@@ -211,6 +229,28 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual(delta["regressed_question_ids"], ["b"])
         self.assertEqual(delta["questions_with_same_admitted_count"], 1)
         self.assertEqual(delta["mean_context_tokens_delta"], 0.0)
+        self.assertEqual(compare.join_failures({"questions": 0}, {"results_without_question": ["x"]}),
+                         {"questions_joined": {"expected": "> 0", "actual": 0},
+                          "results_without_question": {"expected": [], "actual": ["x"]}})
+        self.assertEqual(compare.join_failures({"questions": 1}, {"results_without_question": []}), {})
+
+    def test_results_must_bind_the_stored_records(self):
+        q, records = fixture()
+        packed = pack_context_v2(records, 8000, MODEL)
+        stored = {key: packed[key] for key in ("selected_ids", "dropped_ids", "context_sha256")}
+        with tempfile.TemporaryDirectory() as tmp:
+            write_run(tmp, q, records, "run-q000")
+            questions = cov.load_run_questions(tmp)[0]
+            entry = questions[q["question_id"]]
+            # A QA runner that rebinds the context to its own manifest still binds the same records.
+            self.assertTrue(cov.result_binds_context(entry, bound(q, records, stored, manifest="b" * 64)))
+            # A result from another retrieval run of the same question (other records) does not.
+            other = bound(q, records[:3], stored)
+            self.assertFalse(cov.result_binds_context(entry, other))
+            g0, _ = compare.replay_g0(questions, {q["question_id"]: other}, [q["question_id"]], 8000, MODEL)
+            self.assertEqual(g0["pack_mismatches"], [{"question_id": q["question_id"], "fields": ["context_binding"]}])
+            with self.assertRaisesRegex(ValueError, "bind"):
+                stages.classify_errors(questions, {q["question_id"]: {**other, "correct": False}})
 
     def test_policy_list_must_start_with_v2(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -324,11 +364,10 @@ class CliTests(unittest.TestCase):
         q, records = fixture()
         packed = pack_context_v2(records, 8000, MODEL)
         stored = {key: packed[key] for key in ("selected_ids", "dropped_ids", "context_sha256")}
-        row = {"question_id": q["question_id"], "question_type": q["question_type"], "correct": True}
         with tempfile.TemporaryDirectory() as tmp:
             write_run(tmp, q, records, "run-q000")
             out = Path(tmp) / "out"
-            stale = self._results(tmp, [{**row, "packing": {**stored, "context_token_budget": 4000}}])
+            stale = self._results(tmp, [bound(q, records, {**stored, "context_token_budget": 4000})])
             code = compare.main(["--runs-dir", tmp, "--results", str(stale), "--budget", "8000",
                                  "--reader-model", MODEL, "--policies", "v2", "--output", str(out)])
             report = json.loads((out / "report.json").read_text())
@@ -337,13 +376,17 @@ class CliTests(unittest.TestCase):
                                                                 "fields": ["context_token_budget"]}])
             self.assertEqual(report["g1"], {})
             self.assertEqual((out / "report.md").read_text(), "G0 failed; see report.json\n")
-            good = self._results(tmp, [{**row, "packing": stored}])
+            good = self._results(tmp, [bound(q, records, stored)])
             argv = ["--runs-dir", tmp, "--results", str(good), "--budget", "8000", "--reader-model", MODEL,
                     "--policies", "v2,v3_rank", "--output", str(out)]
             self.assertEqual(compare.main(argv), 0)
             report = json.loads((out / "report.json").read_text())
             self.assertEqual(report["g1"]["v3_rank"]["delta_vs_v2"]["questions_compared"], 1)
             self.assertEqual(report["inputs"]["results"][0]["file"], "results.jsonl")
+            by_type = report["g1"]["v2"]["by_type"]["multi-session"]
+            self.assertEqual(by_type["mean_context_tokens"], report["g1"]["v2"]["summary"]["mean_context_tokens"])
+            self.assertEqual(by_type["mean_context_tokens"], packed["context_tokens"])
+            self.assertIn("### Mean context tokens, per question type", (out / "report.md").read_text())
 
             def failing(records, budget, reader_model):
                 raise ValueError("synthetic packing failure")
@@ -355,10 +398,30 @@ class CliTests(unittest.TestCase):
             self.assertEqual(report["g1"]["v3_rank"]["delta_vs_v2"]["questions_not_packed"], ["synthetic_q1"])
             self.assertIn("| v3_rank | - | - | - | 0 / 0 | 0 | 1 |", (out / "report.md").read_text())
 
+    def test_compare_main_fails_on_an_empty_or_partial_join(self):
+        q, records = fixture()
+        packed = pack_context_v2(records, 8000, MODEL)
+        stored = {key: packed[key] for key in ("selected_ids", "dropped_ids", "context_sha256")}
+        with tempfile.TemporaryDirectory() as tmp:
+            out, empty = Path(tmp) / "out", Path(tmp) / "empty-runs"
+            empty.mkdir()
+            results = self._results(tmp, [bound(q, records, stored)])
+            argv = ["--runs-dir", str(empty), "--results", str(results), "--budget", "8000",
+                    "--reader-model", MODEL, "--policies", "v2", "--output", str(out)]
+            self.assertEqual(compare.main(argv), compare.EXIT_G0_FAILED)
+            report = json.loads((out / "report.json").read_text())
+            self.assertEqual(sorted(report["g0_expectation_failures"]), ["questions_joined", "results_without_question"])
+            self.assertEqual(report["g0_expectation_failures"]["results_without_question"]["actual"], ["synthetic_q1"])
+            write_run(empty, q, records, "run-q000")
+            results = self._results(tmp, [bound(q, records, stored), bound(question("ghost"), [], stored)])
+            self.assertEqual(compare.main(argv), compare.EXIT_G0_FAILED)
+            report = json.loads((out / "report.json").read_text())
+            self.assertEqual(list(report["g0_expectation_failures"]), ["results_without_question"])
+            self.assertEqual(report["g1"], {})
+
     def test_stage_table_main_exit_codes(self):
         q, records = fixture()
-        row = {"question_id": q["question_id"], "question_type": q["question_type"], "correct": False,
-               "packing": {"selected_ids": [records[0]["record_id"]]}}
+        row = bound(q, records, {"selected_ids": [records[0]["record_id"]]}, correct=False)
         with tempfile.TemporaryDirectory() as tmp:
             write_run(tmp, q, records, "run-q000")
             out = Path(tmp) / "out"

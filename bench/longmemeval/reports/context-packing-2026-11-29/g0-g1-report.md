@@ -29,6 +29,20 @@ Questions joined: 500; pack mismatches: 0; G0 passed: True.
 
 Cells read `lost / all present of questions with labelled turns`.
 
+
+### Mean context tokens, per question type
+
+| Question type | v2 | v3_rank | v3_chronological |
+|---|---:|---:|---:|
+| knowledge-update | 7943.4 | 7961.6 | 7961.6 |
+| multi-session | 7952.1 | 7966.5 | 7966.5 |
+| single-session-assistant | 7943.3 | 7971.7 | 7971.7 |
+| single-session-preference | 7957.0 | 7959.0 | 7959.0 |
+| single-session-user | 7960.7 | 7963.7 | 7963.7 |
+| temporal-reasoning | 7945.9 | 7963.0 | 7963.0 |
+
+Cells are the mean over the type's questions.
+
 ### v3_rank versus v2
 
 Recovered (lost in v2, complete here): 18; regressed (more lost than v2): 0; mean context tokens delta: 15.0.

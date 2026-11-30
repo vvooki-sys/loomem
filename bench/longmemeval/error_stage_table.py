@@ -21,11 +21,14 @@ from pathlib import Path
 import sys
 
 from packing_coverage import (ERROR_CLASSES, NORMALIZATIONS, aggregate_result_paths, error_class,
-                              load_results, load_run_questions, question_coverage)
+                              load_results, load_run_questions, question_coverage, result_binds_context)
 
 
 def classify_errors(questions, results, normalization="occurrence-v1"):
-    """Rows for every incorrect result that has a stored context; unjoined ids are listed."""
+    """Rows for every incorrect result that has a stored context; unjoined ids are listed.
+
+    A result whose `context_sha256` does not bind the stored records (another
+    retrieval run of the same question) raises: its classes would be wrong."""
     rows, missing = [], []
     for question_id in sorted(results):
         row = results[question_id]
@@ -35,6 +38,9 @@ def classify_errors(questions, results, normalization="occurrence-v1"):
         if entry is None:
             missing.append(question_id)
             continue
+        if not result_binds_context(entry, row):
+            raise ValueError(f"result {question_id!r}: context_sha256 does not bind the stored records "
+                             "under its manifest_sha256; is --runs-dir the run the QA results came from?")
         coverage = question_coverage(entry["question"], entry["records"], row["packing"]["selected_ids"],
                                      normalization)
         coverage["error_class"] = error_class(coverage)

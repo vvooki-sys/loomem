@@ -210,7 +210,8 @@
      "all_gold_turns_covered_before_packing": 69,
      "all_gold_turns_covered_after_packing": 66,
      "questions_with_gold_turns_lost_in_packing": 3,
-     "mean_selected_records": 29.871794871794872
+     "mean_selected_records": 29.871794871794872,
+     "mean_context_tokens": 7943.410256410257
     },
     "multi-session": {
      "questions": 133,
@@ -220,7 +221,8 @@
      "all_gold_turns_covered_before_packing": 102,
      "all_gold_turns_covered_after_packing": 84,
      "questions_with_gold_turns_lost_in_packing": 27,
-     "mean_selected_records": 29.075187969924812
+     "mean_selected_records": 29.075187969924812,
+     "mean_context_tokens": 7952.1353383458645
     },
     "single-session-assistant": {
      "questions": 56,
@@ -230,7 +232,8 @@
      "all_gold_turns_covered_before_packing": 41,
      "all_gold_turns_covered_after_packing": 41,
      "questions_with_gold_turns_lost_in_packing": 0,
-     "mean_selected_records": 32.285714285714285
+     "mean_selected_records": 32.285714285714285,
+     "mean_context_tokens": 7943.285714285715
     },
     "single-session-preference": {
      "questions": 30,
@@ -240,7 +243,8 @@
      "all_gold_turns_covered_before_packing": 26,
      "all_gold_turns_covered_after_packing": 21,
      "questions_with_gold_turns_lost_in_packing": 6,
-     "mean_selected_records": 32.9
+     "mean_selected_records": 32.9,
+     "mean_context_tokens": 7957.033333333334
     },
     "single-session-user": {
      "questions": 70,
@@ -250,7 +254,8 @@
      "all_gold_turns_covered_before_packing": 61,
      "all_gold_turns_covered_after_packing": 59,
      "questions_with_gold_turns_lost_in_packing": 2,
-     "mean_selected_records": 31.32857142857143
+     "mean_selected_records": 31.32857142857143,
+     "mean_context_tokens": 7960.728571428572
     },
     "temporal-reasoning": {
      "questions": 133,
@@ -260,7 +265,8 @@
      "all_gold_turns_covered_before_packing": 122,
      "all_gold_turns_covered_after_packing": 109,
      "questions_with_gold_turns_lost_in_packing": 15,
-     "mean_selected_records": 30.526315789473685
+     "mean_selected_records": 30.526315789473685,
+     "mean_context_tokens": 7945.8646616541355
     }
    },
    "packing_errors": [],
@@ -6788,7 +6794,8 @@
      "all_gold_turns_covered_before_packing": 69,
      "all_gold_turns_covered_after_packing": 68,
      "questions_with_gold_turns_lost_in_packing": 1,
-     "mean_selected_records": 34.717948717948715
+     "mean_selected_records": 34.717948717948715,
+     "mean_context_tokens": 7961.602564102564
     },
     "multi-session": {
      "questions": 133,
@@ -6798,7 +6805,8 @@
      "all_gold_turns_covered_before_packing": 102,
      "all_gold_turns_covered_after_packing": 87,
      "questions_with_gold_turns_lost_in_packing": 22,
-     "mean_selected_records": 33.669172932330824
+     "mean_selected_records": 33.669172932330824,
+     "mean_context_tokens": 7966.541353383459
     },
     "single-session-assistant": {
      "questions": 56,
@@ -6808,7 +6816,8 @@
      "all_gold_turns_covered_before_packing": 41,
      "all_gold_turns_covered_after_packing": 41,
      "questions_with_gold_turns_lost_in_packing": 0,
-     "mean_selected_records": 38.67857142857143
+     "mean_selected_records": 38.67857142857143,
+     "mean_context_tokens": 7971.732142857143
     },
     "single-session-preference": {
      "questions": 30,
@@ -6818,7 +6827,8 @@
      "all_gold_turns_covered_before_packing": 26,
      "all_gold_turns_covered_after_packing": 25,
      "questions_with_gold_turns_lost_in_packing": 2,
-     "mean_selected_records": 37.53333333333333
+     "mean_selected_records": 37.53333333333333,
+     "mean_context_tokens": 7959.0
     },
     "single-session-user": {
      "questions": 70,
@@ -6828,7 +6838,8 @@
      "all_gold_turns_covered_before_packing": 61,
      "all_gold_turns_covered_after_packing": 59,
      "questions_with_gold_turns_lost_in_packing": 2,
-     "mean_selected_records": 36.614285714285714
+     "mean_selected_records": 36.614285714285714,
+     "mean_context_tokens": 7963.7
     },
     "temporal-reasoning": {
      "questions": 133,
@@ -6838,7 +6849,8 @@
      "all_gold_turns_covered_before_packing": 122,
      "all_gold_turns_covered_after_packing": 116,
      "questions_with_gold_turns_lost_in_packing": 8,
-     "mean_selected_records": 35.61654135338346
+     "mean_selected_records": 35.61654135338346,
+     "mean_context_tokens": 7963.045112781955
     }
    },
    "packing_errors": [],
@@ -13393,7 +13405,8 @@
      "all_gold_turns_covered_before_packing": 69,
      "all_gold_turns_covered_after_packing": 68,
      "questions_with_gold_turns_lost_in_packing": 1,
-     "mean_selected_records": 34.717948717948715
+     "mean_selected_records": 34.717948717948715,
+     "mean_context_tokens": 7961.602564102564
     },
     "multi-session": {
      "questions": 133,
@@ -13403,7 +13416,8 @@
      "all_gold_turns_covered_before_packing": 102,
      "all_gold_turns_covered_after_packing": 87,
      "questions_with_gold_turns_lost_in_packing": 22,
-     "mean_selected_records": 33.669172932330824
+     "mean_selected_records": 33.669172932330824,
+     "mean_context_tokens": 7966.541353383459
     },
     "single-session-assistant": {
      "questions": 56,
@@ -13413,7 +13427,8 @@
      "all_gold_turns_covered_before_packing": 41,
      "all_gold_turns_covered_after_packing": 41,
      "questions_with_gold_turns_lost_in_packing": 0,
-     "mean_selected_records": 38.67857142857143
+     "mean_selected_records": 38.67857142857143,
+     "mean_context_tokens": 7971.732142857143
     },
     "single-session-preference": {
      "questions": 30,
@@ -13423,7 +13438,8 @@
      "all_gold_turns_covered_before_packing": 26,
      "all_gold_turns_covered_after_packing": 25,
      "questions_with_gold_turns_lost_in_packing": 2,
-     "mean_selected_records": 37.53333333333333
+     "mean_selected_records": 37.53333333333333,
+     "mean_context_tokens": 7959.0
     },
     "single-session-user": {
      "questions": 70,
@@ -13433,7 +13449,8 @@
      "all_gold_turns_covered_before_packing": 61,
      "all_gold_turns_covered_after_packing": 59,
      "questions_with_gold_turns_lost_in_packing": 2,
-     "mean_selected_records": 36.614285714285714
+     "mean_selected_records": 36.614285714285714,
+     "mean_context_tokens": 7963.7
     },
     "temporal-reasoning": {
      "questions": 133,
@@ -13443,7 +13460,8 @@
      "all_gold_turns_covered_before_packing": 122,
      "all_gold_turns_covered_after_packing": 116,
      "questions_with_gold_turns_lost_in_packing": 8,
-     "mean_selected_records": 35.61654135338346
+     "mean_selected_records": 35.61654135338346,
+     "mean_context_tokens": 7963.045112781955
     }
    },
    "packing_errors": [],

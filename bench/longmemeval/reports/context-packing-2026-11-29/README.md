@@ -13,6 +13,7 @@ returned records per question), which stay outside the repository.
 | Tokenizer | tiktoken 0.12.0, `o200k_base` for `gpt-4.1-2025-04-14`, the tokenizer the run packed with (the QA aggregate records `reader_model: k3-256k` for the reader itself) |
 | Questions | 500 joined; the 19 other subdirectories of the run root (QA sets, smoke runs, data, binaries, one control run) hold no single completed trace and are listed under `skipped_run_dirs` |
 | Gold labels | dataset `has_answer` turns, read only by the offline scripts |
+| QA result binding | all 500 rows bind their stored context: the row's `context_sha256` is the canonical hash of the stored records under the row's own `manifest_sha256` (the QA runner rebound each context to a per-batch manifest) |
 
 Files:
 

@@ -22,10 +22,10 @@ from pathlib import Path
 from qa_prompts import is_abstention
 from runner_local_e1 import session_records
 from runner_local_v2 import load_context_artifact_v2
-from validate import decode
+from validate import canonical_hash, decode
 
 ERROR_CLASSES = ("abstention", "lost_in_packing", "incomplete_retrieval", "all_gold_present")
-RESULT_FIELDS = ("question_id", "question_type", "correct", "packing")
+RESULT_FIELDS = ("question_id", "question_type", "correct", "packing", "context_sha256", "manifest_sha256")
 NORMALIZATIONS = {"occurrence-v1": "occurrence-v1", "none": None}
 
 
@@ -102,6 +102,9 @@ def question_coverage(question, records, selected_ids, input_normalization="occu
     by_id, original = build_index(question, input_normalization)
     expected = labelled_turns(question)
     selected, covered_retrieval, covered_reader = set(selected_ids), set(), set()
+    unknown = selected - {record["record_id"] for record in records}
+    if unknown:
+        raise ValueError(f"selected ids absent from the returned records: {sorted(unknown)}")
     for record in records:
         hits = covered_turns(record, by_id, original, expected)
         covered_retrieval |= hits
@@ -135,9 +138,9 @@ def coverage_summary(rows):
             "mean_selected_records": _mean([row["selected_records"] for row in rows])}
 
 
-def summary_by_type(rows):
+def summary_by_type(rows, summarize=coverage_summary):
     types = sorted({row["question_type"] for row in rows})
-    return {kind: coverage_summary([row for row in rows if row["question_type"] == kind]) for kind in types}
+    return {kind: summarize([row for row in rows if row["question_type"] == kind]) for kind in types}
 
 
 def error_class(row):
@@ -178,12 +181,21 @@ def _run_entry(run_dir):
     # Verified exactly as the QA runner verified it: scope, manifest binding, canonical hash.
     context = load_context_artifact_v2(run_dir / "contexts" / f"{trace['context_sha256']}.json",
                                        trace, trace["manifest_sha256"])
-    return {"question": matches[0], "records": context["records"], "trace": trace,
+    return {"question": matches[0], "records": context["records"], "artifact": context, "trace": trace,
             "run_dir": run_dir.name}, None
 
 
+def result_binds_context(entry, row):
+    """True when the QA row's `context_sha256` is the canonical hash of the stored
+    records under the row's own `manifest_sha256`. A QA runner may rebind a
+    context to its manifest; the records it read must still be these, so a
+    result from another retrieval run of the same question fails here."""
+    rebound = {**entry["artifact"], "manifest_sha256": row["manifest_sha256"]}
+    return canonical_hash(rebound) == row["context_sha256"]
+
+
 def load_run_questions(runs_dir):
-    """`{question_id: {question, records, trace, run_dir}}` from one directory per
+    """`{question_id: {question, records, artifact, trace, run_dir}}` from one directory per
     question, plus every subdirectory that was skipped and why (none silently)."""
     questions, skipped = {}, []
     for run_dir in sorted(path for path in Path(runs_dir).iterdir() if path.is_dir()):
@@ -207,6 +219,8 @@ def _result_row(line, where):
     packing = row["packing"]
     if not isinstance(packing, dict) or not isinstance(packing.get("selected_ids"), list):
         raise ValueError(f"{where}: packing.selected_ids missing")
+    if any(not isinstance(row[field], str) for field in ("context_sha256", "manifest_sha256")):
+        raise ValueError(f"{where}: context_sha256 and manifest_sha256 must be strings")
     return row
 
 

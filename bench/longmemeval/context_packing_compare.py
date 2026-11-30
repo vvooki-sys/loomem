@@ -4,8 +4,11 @@
 G0 replays the unchanged `pack_context_v2` on every stored question context and
 checks it reproduces the QA run's `packing.selected_ids`, `dropped_ids` and
 `context_sha256` exactly; the published coverage numbers are then recomputed
-from the stored ids. A G0 mismatch is reported and the exit status is 2: no
-comparison is valid until the baseline reproduces.
+from the stored ids. Every QA result must bind the stored records (its
+`context_sha256` is their canonical hash under its own `manifest_sha256`),
+every supplied result must have a stored context, and at least one question
+must join. A G0 mismatch is reported and the exit status is 2: no comparison
+is valid until the baseline reproduces.
 
 G1 packs the same returned records with every requested policy and reports,
 overall and per question type, records admitted, context tokens, gold-turn
@@ -22,7 +25,7 @@ from pathlib import Path
 import sys
 
 from packing_coverage import (NORMALIZATIONS, aggregate_result_paths, coverage_summary, load_results,
-                              load_run_questions, question_coverage, summary_by_type)
+                              load_run_questions, question_coverage, result_binds_context, summary_by_type)
 from qa_context_v2 import pack_context_v2
 
 BASELINE = "v2"
@@ -65,7 +68,8 @@ def replay_g0(questions, results, joined, budget, reader_model, normalization="o
     for question_id in joined:
         entry, stored = questions[question_id], results[question_id]["packing"]
         packed = pack_context_v2(entry["records"], budget, reader_model)
-        differing = ([key for key in G0_KEYS if packed[key] != stored.get(key)]
+        binding = [] if result_binds_context(entry, results[question_id]) else ["context_binding"]
+        differing = (binding + [key for key in G0_KEYS if packed[key] != stored.get(key)]
                      + _stored_config_mismatch(stored, budget, reader_model))
         if differing:
             mismatches.append({"question_id": question_id, "fields": differing})
@@ -73,6 +77,16 @@ def replay_g0(questions, results, joined, budget, reader_model, normalization="o
     return {"questions": len(joined), "pack_mismatches": mismatches,
             "coverage_from_stored_ids": coverage_summary(rows),
             "coverage_by_type": summary_by_type(rows)}, rows
+
+
+def join_failures(g0, unjoined):
+    """G0 cannot pass on an empty join or on supplied results that no stored context replays."""
+    failed = {}
+    if g0["questions"] == 0:
+        failed["questions_joined"] = {"expected": "> 0", "actual": 0}
+    if unjoined["results_without_question"]:
+        failed["results_without_question"] = {"expected": [], "actual": unjoined["results_without_question"]}
+    return failed
 
 
 def g0_expectation_met(g0, args):
@@ -134,14 +148,19 @@ def _deltas(baseline_rows, rows):
             "mean_context_tokens_delta": token_delta / len(rows) if rows else None}
 
 
+def _policy_summary(rows):
+    """Coverage summary plus the mean context tokens of the packed rows."""
+    summary = coverage_summary(rows)
+    summary["mean_context_tokens"] = (sum(row["context_tokens"] for row in rows) / len(rows)) if rows else None
+    return summary
+
+
 def compare_g1(questions, joined, policies, budget, reader_model, normalization="occurrence-v1"):
     report = {}
     baseline_rows = None
     for name in policies:
         rows, errors = pack_policy(name, questions, joined, budget, reader_model, normalization)
-        summary = coverage_summary(rows)
-        summary["mean_context_tokens"] = (sum(row["context_tokens"] for row in rows) / len(rows)) if rows else None
-        report[name] = {"summary": summary, "by_type": summary_by_type(rows),
+        report[name] = {"summary": _policy_summary(rows), "by_type": summary_by_type(rows, _policy_summary),
                         "packing_errors": errors, "rows": rows}
         if name == BASELINE:
             baseline_rows = rows
@@ -150,6 +169,21 @@ def compare_g1(questions, joined, policies, budget, reader_model, normalization=
             if name != BASELINE:
                 report[name]["delta_vs_v2"] = _deltas(baseline_rows, report[name]["rows"])
     return report
+
+
+def _lost_cell(summary):
+    return (f"{summary['questions_with_gold_turns_lost_in_packing']} / "
+            f"{summary['all_gold_turns_covered_after_packing']} of {summary['turn_metric_questions']}")
+
+
+def _type_table(g1, title, cell, legend):
+    """Markdown table with one row per question type and one column per policy."""
+    names = list(g1)
+    lines = ["", f"### {title}", "", "| Question type | " + " | ".join(names) + " |", "|---|" + "---:|" * len(names)]
+    for kind in sorted({kind for block in g1.values() for kind in block["by_type"]}):
+        cells = [("-" if g1[name]["by_type"].get(kind) is None else cell(g1[name]["by_type"][kind])) for name in names]
+        lines.append(f"| {kind} | " + " | ".join(cells) + " |")
+    return lines + ["", legend, ""]
 
 
 def _pct(value):
@@ -183,17 +217,10 @@ def markdown_report(report):
                      f"{s['all_gold_turns_covered_after_packing']} / {s['turn_metric_questions']} | "
                      f"{s['questions_with_gold_turns_lost_in_packing']} | {len(block['packing_errors'])} |")
     names = list(g1)
-    lines += ["", "### Lost in packing, per question type", "",
-              "| Question type | " + " | ".join(names) + " |", "|---|" + "---:|" * len(names)]
-    types = sorted({kind for block in g1.values() for kind in block["by_type"]})
-    for kind in types:
-        cells = []
-        for name in names:
-            s = g1[name]["by_type"].get(kind)
-            cells.append("-" if s is None else f"{s['questions_with_gold_turns_lost_in_packing']} / "
-                                               f"{s['all_gold_turns_covered_after_packing']} of {s['turn_metric_questions']}")
-        lines.append(f"| {kind} | " + " | ".join(cells) + " |")
-    lines += ["", "Cells read `lost / all present of questions with labelled turns`.", ""]
+    lines += _type_table(g1, "Lost in packing, per question type", _lost_cell,
+                         "Cells read `lost / all present of questions with labelled turns`.")
+    lines += _type_table(g1, "Mean context tokens, per question type",
+                         lambda s: _num(s["mean_context_tokens"]), "Cells are the mean over the type's questions.")
     for name in names:
         delta = g1[name].get("delta_vs_v2")
         if delta:
@@ -259,7 +286,7 @@ def main(argv=None):
     results = load_results(result_paths)
     joined, unjoined = join(questions, results)
     g0, _ = replay_g0(questions, results, joined, args.budget, args.reader_model, normalization)
-    failed = g0_expectation_met(g0, args)
+    failed = {**join_failures(g0, unjoined), **g0_expectation_met(g0, args)}
     g0_passed = not g0["pack_mismatches"] and not failed
     g1 = compare_g1(questions, joined, policies, args.budget, args.reader_model, normalization) if g0_passed else {}
     packing_errors = {name: len(block["packing_errors"]) for name, block in g1.items()}

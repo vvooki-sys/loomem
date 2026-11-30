@@ -586,21 +586,29 @@ python3 bench/longmemeval/error_stage_table.py \
   --output /absolute/path/table-dir
 ```
 
-G0 repacks every stored context with the unchanged v2 packer and requires
-`selected_ids`, `dropped_ids` and `context_sha256` to equal the stored packing;
-any mismatch, a stored packing whose budget, policy or tokenizer model
-contradicts the CLI values, or a missed expectation exits 2 and skips G1; a
-policy that fails to pack a question is listed under `packing_errors` and
-exits 3. G1 then packs the
-same returned records with each requested policy (`v2`, `v3_rank`,
+Each QA result row must carry `context_sha256` and `manifest_sha256`, and
+must bind the stored records: its `context_sha256` has to be the canonical hash
+of the stored context artifact with the row's own `manifest_sha256` substituted
+(a QA runner may rebind a context to its manifest, but the records it read must
+be these). A result from another retrieval run of the same question therefore
+fails the bind, and a `selected_ids` entry absent from the returned records is
+an error. G0 repacks every stored context with the unchanged v2 packer and
+requires `selected_ids`, `dropped_ids` and `context_sha256` to equal the stored
+packing; any mismatch, a failed bind, a stored packing whose budget, policy or
+tokenizer model contradicts the CLI values, a missed expectation, an empty join
+or a supplied result with no stored context exits 2 and skips G1; a policy that
+fails to pack a question is listed under `packing_errors` and exits 3. G1 then
+packs the same returned records with each requested policy (`v2`, `v3_rank`,
 `v3_chronological`) and reports, overall and per question type, records
-admitted, context tokens, macro labelled-turn recall after packing, questions
-with all labelled turns present and questions losing a retrieved labelled turn,
-plus the question ids recovered or regressed against v2. `error_stage_table.py`
-assigns every incorrect answer one of four exclusive classes, tested in order:
-`abstention` (`_abs` id), `lost_in_packing`, `incomplete_retrieval`,
-`all_gold_present`; the classes locate a stage, they do not prove a cause. The
-reports for the 2026-10-29 run are committed under
+admitted, mean context tokens, macro labelled-turn recall after packing,
+questions with all labelled turns present and questions losing a retrieved
+labelled turn, plus the question ids recovered or regressed against v2.
+`error_stage_table.py` assigns every incorrect answer one of four exclusive
+classes, tested in order: `abstention` (`_abs` id), `lost_in_packing`,
+`incomplete_retrieval`, `all_gold_present`; the classes locate a stage, they do
+not prove a cause; an incorrect answer without a stored context exits 2 and one
+that does not bind the stored records stops the run. The reports for the
+2026-10-29 run are committed under
 `bench/longmemeval/reports/context-packing-2026-11-29/`.
 
 ## Paid runner: semantic review phase (plan §8C)
