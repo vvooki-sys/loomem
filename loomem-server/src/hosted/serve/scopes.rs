@@ -127,6 +127,8 @@ fn ensure_scoped_command(command: &str) -> Result<()> {
             | "tools/list"
             | "revoke"
             | "status"
+            | "encrypt_backfill"
+            | "rekey_name_index"
             | "prepare"
             | "build_async"
             | "search"

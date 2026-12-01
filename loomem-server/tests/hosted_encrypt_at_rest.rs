@@ -1,0 +1,352 @@
+//! At-rest encryption on the Hosted scope path: status reporting, the
+//! fail-closed opt-in, and the maintenance jobs that migrate legacy plaintext.
+//! Uses real temporary RocksDB/Tantivy and a synthetic 32-byte master key.
+//! The master key travels through process environment, so the tests of this
+//! binary serialize on one mutex and restore the environment afterwards.
+#![cfg(feature = "hosted-engine")]
+
+use loomem_core::storage::RocksDbStore;
+use loomem_core::Config;
+use loomem_server::hosted::{serve, ServeLimits, SharedEngine};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+const MASTER_KEY: &str = "LOOMEM_AT_REST_MASTER_KEY";
+const EXPECT_ENABLED: &str = "LOOMEM_AT_REST_EXPECT_ENABLED";
+/// 32 zero bytes, base64; a synthetic key for tests only.
+const KEY_A: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+const MAGIC: [u64; 4] = [0xFF, 0x4C, 0x4F, 0x4F];
+
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+struct EnvGuard {
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl EnvGuard {
+    fn plaintext() -> Self {
+        let guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::env::remove_var(MASTER_KEY);
+        std::env::remove_var(EXPECT_ENABLED);
+        Self { _lock: guard }
+    }
+
+    fn keyed() -> Self {
+        let guard = Self::plaintext();
+        std::env::set_var(MASTER_KEY, KEY_A);
+        guard
+    }
+
+    fn expect_enabled_without_key() -> Self {
+        let guard = Self::plaintext();
+        std::env::set_var(EXPECT_ENABLED, "1");
+        guard
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        std::env::remove_var(MASTER_KEY);
+        std::env::remove_var(EXPECT_ENABLED);
+    }
+}
+
+fn config(root: &Path) -> Config {
+    let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../config.toml");
+    let mut config = Config::load(&reference).expect("reference config");
+    let entities = root.join("entities.toml");
+    std::fs::write(&entities, "").unwrap();
+    config.llm.embedding_provider = "openai".into();
+    config.storage.vector_enabled = false;
+    config.search.entities_file = entities.to_string_lossy().into_owned();
+    config.search.synonyms_file = root.join("synonyms.toml").to_string_lossy().into_owned();
+    config.search.rerank_enabled = false;
+    config.scheduler.enabled = false;
+    config.entity_extraction.enabled = false;
+    config.knowledge_extraction.enabled = false;
+    config.dream.enabled = false;
+    config.pii.blocklist_file = root.join("blocklist.txt").to_string_lossy().into_owned();
+    config
+}
+
+struct Client {
+    tx: mpsc::Sender<String>,
+    rx: mpsc::Receiver<Value>,
+    next: u64,
+    task: Option<JoinHandle<anyhow::Result<()>>>,
+}
+
+impl Client {
+    fn start(root: &Path) -> Self {
+        let engine = SharedEngine::new(&root.join("engine"), config(root)).expect("engine");
+        let (tx, incoming) = mpsc::channel(16);
+        let (outgoing, rx) = mpsc::channel(16);
+        let task = tokio::spawn(serve(engine, incoming, outgoing, ServeLimits::default()));
+        Self {
+            tx,
+            rx,
+            next: 0,
+            task: Some(task),
+        }
+    }
+
+    async fn call(&mut self, mut request: Value) -> Value {
+        self.next += 1;
+        let id = self.next.to_string();
+        request["request_id"] = json!(id);
+        self.tx.send(request.to_string()).await.unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(60), self.rx.recv())
+            .await
+            .expect("bounded reply")
+            .expect("reply");
+        assert_eq!(reply["request_id"], json!(id));
+        reply
+    }
+
+    async fn ok(&mut self, request: Value) -> Value {
+        let reply = self.call(request).await;
+        assert_eq!(reply["ok"], json!(true), "{reply}");
+        reply
+    }
+
+    async fn open(&mut self, context: &Value) -> Value {
+        self.call(json!({"cmd":"open_scope","context":context,"generation":"live"}))
+            .await
+    }
+
+    /// Submits a scoped job and returns the awaited reply (ok or error).
+    async fn job(&mut self, cmd: &str, context: &Value, name: Option<&str>, args: Value) -> Value {
+        let op = format!("op-{}", self.next + 1);
+        let mut request = json!({"cmd": cmd, "context": context, "op_id": op, "args": args});
+        if let Some(name) = name {
+            request["name"] = json!(name);
+        }
+        self.ok(request).await;
+        self.call(json!({"cmd":"await","context":context,"op_id":op}))
+            .await
+    }
+
+    async fn store(&mut self, context: &Value, content: &str) {
+        let reply = self
+            .job(
+                "tool_async",
+                context,
+                Some("memory_store"),
+                json!({"content": content, "subject": "test"}),
+            )
+            .await;
+        assert_eq!(reply["ok"], json!(true), "{reply}");
+        assert_ne!(reply["result"]["isError"], json!(true), "{reply}");
+    }
+
+    async fn shutdown(mut self) {
+        let closed = self.call(json!({"cmd":"shutdown"})).await;
+        assert_eq!(closed["ok"], json!(true));
+        self.task.take().unwrap().await.unwrap().unwrap();
+        assert!(self.rx.recv().await.is_none());
+    }
+}
+
+fn context(scope: &str) -> Value {
+    json!({"actor": "alice", "scope": scope, "epoch": 1})
+}
+
+fn scope_rocksdb(root: &Path, scope: &str) -> PathBuf {
+    root.join("engine").join(scope).join("live").join("rocksdb")
+}
+
+/// Raw rows of one key prefix, read after the engine released the database.
+fn raw_rows(root: &Path, scope: &str, prefix: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let store = RocksDbStore::open(scope_rocksdb(root, scope), &config(root).storage.rocksdb)
+        .expect("reopen scope database");
+    store
+        .prefix_scan(prefix)
+        .map(|(key, value)| (key.to_vec(), value.to_vec()))
+        .collect()
+}
+
+fn hex_fingerprint(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| text.len() == 8 && text.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+#[tokio::test]
+async fn keyed_scope_reports_encryption_and_stores_ciphertext() {
+    let _env = EnvGuard::keyed();
+    let root = tempfile::tempdir().unwrap();
+    let mut client = Client::start(root.path());
+    let a = context("a");
+    assert_eq!(client.open(&a).await["ok"], json!(true));
+    let status = client.ok(json!({"cmd":"status","context":a})).await;
+    assert_eq!(status["encryption"]["enabled"], json!(true), "{status}");
+    assert_eq!(status["encryption"]["provider"], json!("master_key_env"));
+    assert!(hex_fingerprint(
+        &status["encryption"]["master_key_fingerprint"]
+    ));
+    assert_eq!(status["undecodable_chunks"], json!(0), "{status}");
+    client.store(&a, "the first encrypted memory").await;
+    client.shutdown().await;
+
+    let rows = raw_rows(root.path(), "a", b"chunk:L0:");
+    assert_eq!(rows.len(), 1, "one L0 chunk row");
+    let envelope: Value = serde_json::from_slice(&rows[0].1).expect("JSON envelope");
+    assert_eq!(
+        envelope["content"],
+        json!(""),
+        "plaintext content left the envelope"
+    );
+    let payload = envelope["encrypted_payload"]
+        .as_array()
+        .expect("payload bytes");
+    assert!(payload.len() >= 33, "header plus tag");
+    let head: Vec<u64> = payload.iter().take(4).filter_map(Value::as_u64).collect();
+    assert_eq!(
+        head, MAGIC,
+        "encrypted payload starts with the ADR-013 magic"
+    );
+    let dek_rows = raw_rows(root.path(), "a", b"scope:");
+    // Wrapped DEKs live in the `keys` column family, not the default one.
+    assert!(dek_rows.is_empty());
+}
+
+#[tokio::test]
+async fn expect_enabled_without_key_refuses_the_scope_but_not_the_process() {
+    let _env = EnvGuard::expect_enabled_without_key();
+    let root = tempfile::tempdir().unwrap();
+    let mut client = Client::start(root.path());
+    let refused = client.open(&context("a")).await;
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn backfill_under_noop_provider_is_refused() {
+    let _env = EnvGuard::plaintext();
+    let root = tempfile::tempdir().unwrap();
+    let mut client = Client::start(root.path());
+    let a = context("a");
+    assert_eq!(client.open(&a).await["ok"], json!(true));
+    let status = client.ok(json!({"cmd":"status","context":a})).await;
+    assert_eq!(status["encryption"]["enabled"], json!(false));
+    assert_eq!(status["encryption"]["provider"], json!("noop"));
+    let refused = client.job("encrypt_backfill", &a, None, json!({})).await;
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn legacy_plaintext_is_backfilled_rekeyed_and_audited() {
+    let root = tempfile::tempdir().unwrap();
+    let a = context("a");
+    {
+        let _env = EnvGuard::plaintext();
+        let mut client = Client::start(root.path());
+        assert_eq!(client.open(&a).await["ok"], json!(true));
+        client.store(&a, "legacy plaintext one").await;
+        client.store(&a, "legacy plaintext two").await;
+        client.shutdown().await;
+    }
+    let _env = EnvGuard::keyed();
+    let mut client = Client::start(root.path());
+    assert_eq!(client.open(&a).await["ok"], json!(true));
+    let status = client.ok(json!({"cmd":"status","context":a})).await;
+    assert_eq!(status["encryption"]["enabled"], json!(true));
+    assert_eq!(status["undecodable_chunks"], json!(0), "legacy rows decode");
+
+    let first = client
+        .job("encrypt_backfill", &a, None, json!({"batch_size": 1}))
+        .await;
+    assert_eq!(first["ok"], json!(true), "{first}");
+    let progress = &first["result"];
+    assert_eq!(progress["status"], json!("completed"), "{progress}");
+    assert_eq!(progress["per_class"]["chunk_L0"]["encrypted"], json!(2));
+    assert_eq!(progress["per_class"]["chunk_L0"]["orphans"], json!(0));
+
+    let second = client.job("encrypt_backfill", &a, None, json!({})).await;
+    assert_eq!(second["ok"], json!(true), "{second}");
+    assert_eq!(
+        second["result"]["per_class"]["chunk_L0"]["encrypted"],
+        json!(0)
+    );
+    assert_eq!(
+        second["result"]["per_class"]["chunk_L0"]["already_encrypted"],
+        json!(2)
+    );
+
+    let rekey = client.job("rekey_name_index", &a, None, json!({})).await;
+    assert_eq!(rekey["ok"], json!(true), "{rekey}");
+    assert!(rekey["result"]["rows_migrated"].is_u64());
+
+    let status = client.ok(json!({"cmd":"status","context":a})).await;
+    assert_eq!(status["undecodable_chunks"], json!(0), "{status}");
+    let unknown = client
+        .call(json!({"cmd":"decode_audit","context":a,"op_id":"x","args":{}}))
+        .await;
+    assert_eq!(unknown["ok"], json!(false), "no third maintenance command");
+
+    // Out-of-range parameters are refused at acceptance, before any job exists.
+    let rejected = client
+        .call(json!({"cmd":"encrypt_backfill","context":a,"op_id":"bad","args":{"batch_size":0}}))
+        .await;
+    assert_eq!(rejected["ok"], json!(false), "{rejected}");
+    let too_large = client
+        .call(json!({"cmd":"encrypt_backfill","context":a,"op_id":"large","args":{"inter_batch_sleep_ms":5000}}))
+        .await;
+    assert_eq!(too_large["ok"], json!(false), "{too_large}");
+    client.shutdown().await;
+
+    for (_, value) in raw_rows(root.path(), "a", b"chunk:L0:") {
+        let envelope: Value = serde_json::from_slice(&value).expect("JSON envelope");
+        assert_eq!(envelope["content"], json!(""));
+    }
+}
+
+/// Opens a scope written under `KEY_A` again under another key, or no key.
+async fn reopen_under(key: Option<&str>) -> Value {
+    let root = tempfile::tempdir().unwrap();
+    let a = context("a");
+    {
+        let _env = EnvGuard::keyed();
+        let mut client = Client::start(root.path());
+        assert_eq!(client.open(&a).await["ok"], json!(true));
+        client.store(&a, "written under key A").await;
+        client.shutdown().await;
+    }
+    let _env = EnvGuard::plaintext();
+    if let Some(key) = key {
+        std::env::set_var(MASTER_KEY, key);
+    }
+    let mut client = Client::start(root.path());
+    let opened = client.open(&a).await;
+    client.shutdown().await;
+    opened
+}
+
+/// The strict lineage scan of `check_index_drift` decodes every chunk row
+/// before a scope serves, so the wrong key is refused at `open_scope` rather
+/// than surfacing as silently missing rows.
+#[tokio::test]
+async fn encrypted_scope_is_refused_under_the_wrong_key() {
+    let other = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+    let opened = reopen_under(Some(other)).await;
+    assert_eq!(opened["ok"], json!(false), "{opened}");
+    let error = opened["error"].as_str().unwrap_or_default();
+    assert!(error.contains("AEAD decryption failed"), "{opened}");
+}
+
+/// Without a key the provider is `NoopProvider`; the ciphertext then fails
+/// envelope decoding and the scope is refused the same way.
+#[tokio::test]
+async fn encrypted_scope_is_refused_without_a_key() {
+    let opened = reopen_under(None).await;
+    assert_eq!(opened["ok"], json!(false), "{opened}");
+    let error = opened["error"].as_str().unwrap_or_default();
+    assert!(error.contains("deserialize chunk payload"), "{opened}");
+}
