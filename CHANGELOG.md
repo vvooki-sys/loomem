@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-01
+
+Everything on `main` since v0.5.5: a round of search and extraction levers
+from the LongMemEval holdout work, every one off by default and byte-identical
+when left so (state follow-up lane, latest-state and event-date boosts, vector
+score fill, synchronous rerank, exact-content dedup, reranker document levers,
+temporal grounding, a tolerated extraction JSON tail and the `relations`
+prompt variants), two `memory_search` rendering options (predecessor line,
+group headers), the paid-path benchmark runner with its offline packing
+experiments, CI that runs only the jobs a change can break, and the grouped
+dependency bumps. No default changes: existing databases and configurations
+load unchanged, and the shipped `config.toml` keeps every new key at its off
+value.
+
 ### Added
 
 - `memory_search` can render the direct predecessor of an updated hit on a
@@ -120,6 +134,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parser are unchanged; the `relations` prompt is byte-identical. Found in the
   offline diagnosis of holdout r5: a condition and a warning's source were
   lost. Evaluation only, needs the holdout A/B before any default change.
+- Benchmark tooling in `bench/longmemeval` (Python, no engine change; the
+  tests make no network and no paid calls): the paid-path validation runner
+  on top of the 0.5.5 core, with engine driver, provider proxy, retrieval
+  contexts, arms F/S/A, judge, report and the `create-campaign` /
+  `preflight` / `dry-run` / `run` CLI (#179); a `control` phase that sends
+  only the control call (#191); a fact-limit-capped extraction recorded as
+  `extraction_capped` instead of stopping the run (#192); OpenAI's
+  output-limit HTTP 400 counted as `length` (#193); `run --retry-rejected`
+  for requests settled `rejected_4xx` (#194); the plan § 8C `review` phase,
+  one blind auditor call per frozen (question, arm) pair with a pinned
+  prompt, plus an offline stratified sampler that refuses a list built from
+  incomplete verdicts (#201, #210); explicit engine levers recorded in
+  `campaign.json` and review dispute counters (#212); reader-context packing
+  experiments, with the grouped packer `qa_context_v3`, a rank/chronological
+  order switch, the offline G0/G1 comparison, packing coverage, an
+  error-stage table and the 2026-11-29 reports (#215).
+
+### Changed
+
+- CI runs only the jobs a change can break (#202): `scripts/ci-scope.cjs`
+  maps every changed path to the jobs it can affect (rust, audit, dashboard,
+  website, bench) and stays fail closed for unknown paths; `CI gate` checks
+  that every selected job succeeded and every other job was skipped; a new
+  `Bench harness (Python)` job runs the `bench/longmemeval` unit tests; Audit
+  runs on dependency changes, on every push to `main` and weekly; the Rust
+  job also runs the server binary's unit tests (`--bins`). The pre-commit
+  hook asks the same script and skips fmt and clippy only when no staged path
+  can affect Rust. `CLAUDE.md` and `docs/agent-conventions.md` carry the test
+  levels (#200, #202).
+- Dependency bumps without code adaptations: `toml` 1.2.3, `clap` 4.6.10,
+  `anyhow` 1.0.105, `blake3` 1.8.8 and `sha2` 0.11.2 (#181, #218);
+  `taiki-e/install-action` 2.90.8 in CI (#216); in the embedded dashboard
+  `lucide-react` 1.78.0, `react-router-dom` 7.18.6, `vitest` 5.1.1 with
+  `@vitest/ui` and `@vitest/coverage-v8`, `@testing-library/user-event`
+  14.6.13 and `jsdom` 31.0.1 (#180, #217). No intended UI change.
+- The `loomem-core` forgetting evaluation test writes its baseline fixture
+  back only with `LOOMEM_TEST_WRITE_BASELINE=1`; a plain `cargo test` no
+  longer rewrites `forgetting_baseline.json` (#197).
+
+### Docs
+
+- The configuration and API reference guides (EN and PL, `.md` and `.html`)
+  document the quality-lever keys and the `reranked` drop reason (#190); the
+  search and extraction keys added in this release are described in
+  `config.toml` next to their defaults.
+- README and both landing pages show 0.5.6 in the `/health` example.
 
 ## [0.5.5] - 2026-11-22
 
