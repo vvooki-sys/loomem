@@ -61,6 +61,17 @@ impl WritePhase {
         }
     }
 
+    /// A job that is durable from its first instruction: revocation never
+    /// aborts it and waits for it to finish. For blocking maintenance work
+    /// (encryption backfill, index rekey) that has no cooperative checkpoint.
+    pub(crate) fn durable() -> Self {
+        let phase = Self::new();
+        if let Ok(mut state) = phase.state.lock() {
+            state.phase = Phase::Durable;
+        }
+        phase
+    }
+
     pub(crate) fn with_durable_hold(self, hold: ApplyHold) -> Self {
         Self {
             durable_hold: tokio::sync::Mutex::new(Some(hold)),

@@ -776,7 +776,7 @@ Controls `generate-memory-md` endpoint output.
 | `SERVER_ORIGIN` | OAuth redirect base URL | No (for MCP Remote) |
 | `LOOMEM_LOG_FORMAT` | `"json"` for structured logs | No |
 | `LOOMEM_AT_REST_MASTER_KEY` | Master key enabling at-rest encryption (32-byte base64) | No |
-| `LOOMEM_AT_REST_EXPECT_ENABLED` | Refuse to start without a master key when set | No |
+| `LOOMEM_AT_REST_EXPECT_ENABLED` | Refuse to start without a master key when set (`1` or `true`; the Hosted shared engine accepts only `1`) | No |
 | `LOOMEM_AMBIENT_CACHE_TTL_SECS` | Cache TTL for `/v1/ambient` responses | No (default 60) |
 | `TELEGRAM_BOT_TOKEN`, `LOOMEM_TELEGRAM_CHAT_ID` | Optional cost-alert webhook | No |
 

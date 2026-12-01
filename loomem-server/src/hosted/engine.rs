@@ -15,6 +15,7 @@
 //! request the embedding) is guarded through `loomem_core::apply_guard`, so
 //! `revoke` waits only for the section in progress and the job stops before
 //! the next subject. A subject is therefore either fully applied or untouched.
+mod admin;
 mod compat;
 mod hold;
 mod shard;
@@ -202,10 +203,8 @@ impl SharedEngine {
                 self.revoke(context.clone()).await?;
                 Ok(self.reply(context, json!({"revoked": true})))
             }
-            "status" => {
-                let context = request.context()?;
-                self.status(context)
-            }
+            "status" => admin::status(self, request.context()?),
+            cmd if admin::handles(cmd) => admin::handle(self, request).await,
             "shutdown" => {
                 self.shutdown().await?;
                 Ok(self.process_reply(json!({})))
@@ -407,30 +406,6 @@ impl SharedEngine {
         Ok(self.reply(
             context,
             json!({"quiesced": true, "root": root, "backups": backups}),
-        ))
-    }
-
-    fn status(&self, context: ScopeContext) -> Result<Value> {
-        self.ensure_epoch(&context)?;
-        let entry = self.scopes.get(&context.scope).context("scope absent")?;
-        let active_jobs = self
-            .jobs
-            .values()
-            .filter(|job| job.context.scope == context.scope)
-            .count();
-        Ok(self.reply(
-            context,
-            json!({
-                "root": entry.runtime.root,
-                "quiesced": entry.runtime.is_quiesced(),
-                "active_jobs": active_jobs,
-                "vector_enabled": self.config.storage.vector_enabled,
-                "embedding_provider": self.config.llm.embedding_provider,
-                "embedding_dim": self.config.llm.embedding_dim,
-                "rerank_loaded": entry.runtime.rerank_loaded(),
-                "retrieval": entry.runtime.state.retrieval_counters.snapshot(),
-                "queues": entry.runtime.queue_depths(),
-            }),
         ))
     }
 

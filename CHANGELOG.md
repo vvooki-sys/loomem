@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Hosted shared engine: `status` reports the scope's at-rest encryption state
+  (`encryption`, the non-secret snapshot of `GET /v1/encryption/status`) and
+  `undecodable_chunks`; the scoped jobs `encrypt_backfill` and
+  `rekey_name_index` run the ADR-013 backfill and the name-index rekey for one
+  quiesced scope over the JSONL protocol, with the result delivered by `await`;
+  `revoke` waits for a running maintenance job instead of aborting it. The
+  backfill requires a checkpoint of the generation or a valid `snapshot_token`
+  and records a `failed` progress entry on error. Each
+  scope open logs the encryption startup line. A scope the current key cannot
+  decode is refused at `open_scope`, which the new tests pin down.
+
 ## [0.6.0] - 2026-12-01
 
 Everything on `main` since v0.5.5. The minor bump is for the shipped

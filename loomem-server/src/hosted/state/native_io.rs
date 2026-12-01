@@ -14,6 +14,18 @@ pub(crate) async fn native_io<T: Send + 'static>(
     native_io_on(slots.clone(), operation).await
 }
 
+/// Brief 079 maintenance (encryption backfill, index rekey) holds its lane
+/// for a whole scan, so it gets its own single lane instead of sharing the
+/// open/restore lanes above: one migration at a time per process, and scope
+/// opens keep both of theirs.
+pub(crate) async fn maintenance_io<T: Send + 'static>(
+    operation: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    static SLOT: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    let slot = SLOT.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(1)));
+    native_io_on(slot.clone(), operation).await
+}
+
 pub(super) async fn native_io_on<T: Send + 'static>(
     slots: Arc<tokio::sync::Semaphore>,
     operation: impl FnOnce() -> Result<T> + Send + 'static,
