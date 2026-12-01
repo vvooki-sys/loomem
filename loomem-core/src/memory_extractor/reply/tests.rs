@@ -305,7 +305,7 @@ fn tolerate_trailing_json_defaults_off_and_parses_from_toml() {
     let shipped: KnowledgeExtractionConfig =
         table["knowledge_extraction"].clone().try_into().unwrap();
     assert!(
-        !shipped.tolerate_trailing_json,
-        "ships off, byte-identical path"
+        shipped.tolerate_trailing_json,
+        "ships on since the holdout-200 candidate A/B (v0.6.0)"
     );
 }

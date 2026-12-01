@@ -121,6 +121,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offline diagnosis of holdout r5: a condition and a warning's source were
   lost. Evaluation only, needs the holdout A/B before any default change.
 
+### Changed
+
+- The shipped `config.toml` turns on the four quality levers of the
+  "candidate" configuration that won the 2026-11-27 holdout-200 A/B:
+  `[search] vector_fill_missing = true`, `[search] state_followup_enabled =
+  true` (the other five `state_followup_*` keys keep their shipped values),
+  `[knowledge_extraction] tolerate_trailing_json = true` and
+  `[knowledge_extraction] prompt_variant = "relations_v2"`. Measured on the
+  same 200 questions against the previous defaults (run r5, 2026-11-25;
+  engine `gpt-6-luna`, judge `gpt-6.2-astra`, neither with a dated
+  snapshot): arm F (`facts_retry`) 165 → 176/200 (19 fixed, 8 broken,
+  McNemar p = 0.052, net gain 95 % CI [+0.005; +0.110]), arm S
+  (`selective_originals`) 172 → 183/200 (13 fixed, 2 broken, p = 0.007,
+  CI [+0.020; +0.095]), arm A (`always_originals`) 45 → 45/50. No F or S
+  category lost 2 pp or more. The one category that fell is A temporal,
+  9 → 8/10: `ho-e-05-q05` on an invalid judge verdict and `ho-a-04-q01` on
+  a changed answer, while two other A questions were fixed; arm A reads
+  original turns, so the levers reach it only through fragment selection.
+  The code defaults for a config that omits these keys stay off (`false`,
+  `"default"`), so an older `config.toml` keeps its previous behaviour until
+  the keys are added. `relations_v2` changes the extraction prompt of new
+  ingests only; stored facts are not re-extracted.
+
 ## [0.5.5] - 2026-11-22
 
 Everything on `main` since v0.5.4: every LLM chat call goes through the active

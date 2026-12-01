@@ -31,8 +31,8 @@ PROXY_TOKEN = "p" * 64
 # test's temporary directory; everything else is binding-independent). The hash was produced by the
 # pre-lever renderer (pristine bench/longmemeval at f28acce7, identical to 920edd00) on that config.toml:
 # the lever-less rendering of the lever-aware code must stay byte-identical to it.
-PINNED_TEMPLATE_SHA256 = "f5d8a8d4619a84895a959af43b96d867cd8121d192510f43c357a96a7bf09801"
-PINNED_MASKED_CONFIG_SHA256 = "a6d77f5a2d869ae63102df98d4657080e67f2844236c698e9fc039867491cdda"
+PINNED_TEMPLATE_SHA256 = "a72c4b9fa93bc7e637083f64f6796b6e0f39dc9eec4da70d26fbc95c548763b2"
+PINNED_MASKED_CONFIG_SHA256 = "f747d936b8e23e7ee66680f19d6a8dd59d3e9689061f5e6012e2a611adfc9c52"
 MODEL_PLACEHOLDER = "/loomem-evaluation-model"
 # The r5 holdout campaign (holdout-200-2026-11-25-r5): its frozen template and the pinned effective config.
 R5_CAMPAIGN = Path.home() / "loomem-campaigns/lme-validation-2026-11/evidence/holdout-200-2026-11-25-r5/campaign.json"
@@ -275,7 +275,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(len(config_fingerprint(older, EXTRACTION, on)), 64)  # other levers: still fine
         # the key present only in another section does not count
         body = repo.split("[search.cache]", 1)
-        moved = (body[0].replace("vector_fill_missing = false", "# vector_fill_missing removed") + "[search.cache]\n"
+        moved = (re.sub(r"(?m)^vector_fill_missing\s*=.*\n", "# vector_fill_missing removed\n", body[0]) + "[search.cache]\n"
                  + "vector_fill_missing = false\n" + body[1])
         self.assertNotRegex(moved.split("[search.cache]")[0], r"(?m)^vector_fill_missing\s*=")
         with self.assertRaisesRegex(EngineError, r"\[search\] has no vector_fill_missing key"):
