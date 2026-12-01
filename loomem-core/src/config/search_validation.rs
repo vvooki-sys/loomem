@@ -166,12 +166,19 @@ mod tests {
         assert_levers_off(&decoded);
     }
 
-    /// Default-off guard: the shipped config.toml spells every lever out and
-    /// keeps it off/neutral, so a stock deployment stays byte-identical.
+    /// Shipped-value guard: the shipped config.toml spells every lever out.
+    /// Since v0.6.0 it turns on `vector_fill_missing` and
+    /// `state_followup_enabled` (the holdout-200 candidate set, see
+    /// CHANGELOG); every other lever stays off/neutral.
     #[test]
-    fn shipped_config_keeps_every_lever_off() {
+    fn shipped_config_levers_match_the_candidate_defaults() {
         let config = config();
-        assert_levers_off(&config.search);
+        assert!(config.search.vector_fill_missing);
+        assert!(config.search.state_followup.enabled);
+        let mut previous = config.search.clone();
+        previous.vector_fill_missing = false;
+        previous.state_followup.enabled = false;
+        assert_levers_off(&previous);
         config.validate().unwrap();
     }
 
@@ -272,6 +279,7 @@ mod tests {
             config.validate().unwrap();
         }
         // An empty type list is rejected only once the step is enabled.
+        config.search.state_followup.enabled = false;
         config.search.state_followup.fact_types.clear();
         config.validate().unwrap();
         config.search.state_followup.enabled = true;

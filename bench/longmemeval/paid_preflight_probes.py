@@ -121,14 +121,20 @@ def artifact_check(engine):
     return True, "binary/template/model.onnx/tokenizer.json/sandbox profile match the registry"
 
 
-def _toml_problems(config, extraction, levers=None):
+def _lookup(root, *keys):
+    node = root
+    for key in keys:
+        if not isinstance(node, dict) or key not in node:
+            return None
+        node = node[key]
+    return node
+
+
+def _toml_problems(config, extraction, levers=None, template=None):
+    """``template`` is the parsed pinned template; a lever key it carries is the baseline the
+    rendered config must show when the campaign did not set that lever."""
     def get(*keys):
-        node = config
-        for key in keys:
-            if not isinstance(node, dict) or key not in node:
-                return None
-            node = node[key]
-        return node
+        return _lookup(config, *keys)
     expected = [("knowledge_extraction.enabled", get("knowledge_extraction", "enabled"), True),
                 ("knowledge_extraction.max_tokens", get("knowledge_extraction", "max_tokens"), extraction["max_completion_tokens"]),
                 ("knowledge_extraction.input_chunk_tokens", get("knowledge_extraction", "input_chunk_tokens"), extraction["input_chunk_tokens"]),
@@ -153,16 +159,18 @@ def _toml_problems(config, extraction, levers=None):
     expected += [(f"{section}.{key}", get(section, key), want) for section, key, want in W0_FLAGS]
     problems = [f"{name}={value!r} (expected {want!r})" for name, value, want in expected
                 if value != want or type(value) is not type(want)]
-    problems += _lever_problems(get, levers)
+    problems += _lever_problems(get, levers, lambda *keys: _lookup(template, *keys))
     port = get("server", "port")
     if port in (3035, 3037, 3038):
         problems.append(f"server.port={port} is a reserved product port")
     return problems
 
 
-def _lever_problems(get, levers):
+def _lever_problems(get, levers, template_get=lambda *keys: None):
     """Every ENGINE_LEVERS entry: a key absent from the TOML counts as its default; a present key must
-    equal the requested value (the default when the campaign did not set it) with the same type."""
+    equal the requested value with the same type. The requested value is the campaign's lever, else the
+    pinned template's own value for that key (the repo config.toml ships four levers on since v0.6.0;
+    the r5 template has no lever keys), else the ENGINE_LEVERS default."""
     from paid_engine_config import ENGINE_LEVERS, EngineError, check_levers
     try:
         levers = check_levers(levers)
@@ -170,7 +178,10 @@ def _lever_problems(get, levers):
         return [f"engine.levers rejected: {exc}"]
     problems = []
     for section, key, default in ENGINE_LEVERS:
-        want = levers.get(f"{section}.{key}", default)
+        baseline = template_get(section, key)
+        if baseline is None or type(baseline) is not type(default):
+            baseline = default
+        want = levers.get(f"{section}.{key}", baseline)
         value = get(section, key)
         if value is None and want == default and type(want) is type(default):
             continue
@@ -192,8 +203,10 @@ def effective_config_check(engine, extraction):
     levers = engine.get("levers")
     try:  # capability gate first, with its own detail: a lever this build cannot know is a FAIL
         from paid_engine_config import EngineError, check_levers_against_template
-        check_levers_against_template(Path(engine["template"]).read_text(encoding="utf-8"), levers, engine["template"])
-    except (EngineError, OSError) as exc:
+        template_text = Path(engine["template"]).read_text(encoding="utf-8")
+        check_levers_against_template(template_text, levers, engine["template"])
+        template = tomllib.loads(template_text)
+    except (EngineError, OSError, tomllib.TOMLDecodeError) as exc:
         return False, f"engine levers refused: {exc}"
     try:
         text = evaluation_config(artifacts, FINGERPRINT_WORK, port=FINGERPRINT_PORT, proxy_url=FINGERPRINT_PROXY,
@@ -201,7 +214,7 @@ def effective_config_check(engine, extraction):
         config = tomllib.loads(text)
     except Exception as exc:  # any rendering failure is a FAIL with its reason
         return False, f"effective config not renderable: {type(exc).__name__}: {exc}"
-    problems = _toml_problems(config, extraction, levers)
+    problems = _toml_problems(config, extraction, levers, template)
     digest = sha256_text(text)
     pinned = engine.get("effective_config_sha256")
     if pinned is not None and pinned != digest:

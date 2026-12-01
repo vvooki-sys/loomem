@@ -221,6 +221,24 @@ class PreflightTests(unittest.TestCase):
         self.assertTrue(checks["10"].passed, checks["10"].detail)
         self.assertIn("provider bench", checks["10"].detail)
 
+    def test_lever_baseline_follows_the_pinned_template(self):
+        """A lever key the pinned template carries is the value the rendered config must show when the
+        campaign set no lever for it (config.toml ships four levers on since v0.6.0); a template without
+        the key falls back to the ENGINE_LEVERS default; an explicit lever wins over both."""
+        from paid_preflight_probes import _toml_problems
+        extraction = self.fixture.spec(self.campaign_dir)["extraction"]
+
+        def fill_problems(rendered, template, levers=None):
+            problems = _toml_problems({"search": {"vector_fill_missing": rendered}}, extraction, levers, template)
+            return [p for p in problems if p.startswith("search.vector_fill_missing=")]
+        on = {"search": {"vector_fill_missing": True}}
+        self.assertEqual(fill_problems(True, on), [])
+        self.assertEqual(fill_problems(False, on), ["search.vector_fill_missing=False (expected True)"])
+        self.assertEqual(fill_problems(False, {}), [])
+        self.assertEqual(fill_problems(True, {}), ["search.vector_fill_missing=True (expected False)"])
+        self.assertEqual(fill_problems(False, on, {"search.vector_fill_missing": False}), [])
+        self.assertEqual(fill_problems(True, {"search": {"vector_fill_missing": "yes"}}), ["search.vector_fill_missing=True (expected False)"])
+
     def test_effective_config_toml_with_engine_levers(self):
         lever = ["--engine-lever", "search.vector_fill_missing=true", "--engine-lever",
                  "knowledge_extraction.prompt_variant=relations", "--engine-lever", "search.state_followup_weight=1.0"]

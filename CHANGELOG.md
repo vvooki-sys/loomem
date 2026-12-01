@@ -35,7 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `vector_similarity_floor`, divided by the lane's max and clamped to
   [0, 1] (default `false` = off, byte-identical, no extra work). It only
   rescores candidates already in the pool: a fact in no lane stays out.
-  It lifts stale candidates as well as updates, so A/B it before enabling;
+  It lifts stale candidates as well as updates, so it was A/B'd before
+  becoming the default (see Changed below);
   with the shipped `decay_match_relief = 0.70`, a filled vector score also
   feeds the match-quality decay relief, so filled older candidates lose
   part of their age penalty too. It costs one pass over the in-memory
@@ -46,7 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fusion are not. It applies to `/v1/search` (and MCP `memory_search`) and
   the hosted compat search; the ambient path is not filled.
 - `[search] state_followup_*` (six keys, master switch
-  `state_followup_enabled`, default `false` = off, byte-identical: no store
+  `state_followup_enabled`, `false` = off when introduced, on since the
+  Changed entry below; byte-identical when off: no store
   read, no embedding, no re-sort) adds a state follow-up lane after the
   first hybrid fusion: up to `state_followup_max_seeds` (3) state facts are
   taken in rank order from the requested top-k of the fused pool
@@ -103,7 +105,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   trimmed, is at most 8 characters of `}` and `]`; the discarded tail is
   logged by length only. Any other parse error still rejects the chunk. Found
   in the 2026-11-25 holdout run: a `finish_reason: stop` reply with a stray
-  `]}` after a valid object lost every fact of its chunk (default off,
+  `]}` after a valid object lost every fact of its chunk (off when
+  introduced, on since the Changed entry below;
   byte-identical).
 - `[knowledge_extraction] prompt_variant = "relations"` prepends a RELATIONS
   AND VALUES notice to the extraction prompt: keep a stated cause in the fact
@@ -119,7 +122,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fact as the one who did; `attributed_to` unchanged). Output format and
   parser are unchanged; the `relations` prompt is byte-identical. Found in the
   offline diagnosis of holdout r5: a condition and a warning's source were
-  lost. Evaluation only, needs the holdout A/B before any default change.
+  lost. Introduced as evaluation-only; the shipped default since the
+  Changed entry below.
+
+### Changed
+
+- The shipped `config.toml` turns on the four quality levers of the
+  "candidate" configuration that won the 2026-11-27 holdout-200 A/B:
+  `[search] vector_fill_missing = true`, `[search] state_followup_enabled =
+  true` (the other five `state_followup_*` keys keep their shipped values),
+  `[knowledge_extraction] tolerate_trailing_json = true` and
+  `[knowledge_extraction] prompt_variant = "relations_v2"`. Measured on the
+  same 200 questions against the previous defaults (run r5, 2026-11-25;
+  engine `gpt-6-luna`, judge `gpt-6.2-astra`, neither with a dated
+  snapshot): arm F (`facts_retry`) 165 → 176/200 (19 fixed, 8 broken,
+  McNemar p = 0.052, net gain 95 % CI [+0.005; +0.110]), arm S
+  (`selective_originals`) 172 → 183/200 (13 fixed, 2 broken, p = 0.007,
+  CI [+0.020; +0.095]), arm A (`always_originals`) 45 → 45/50. No F or S
+  category lost 2 pp or more. The one category that fell is A temporal,
+  9 → 8/10: `ho-e-05-q05` on an invalid judge verdict and `ho-a-04-q01` on
+  a changed answer, while two other A questions were fixed; arm A reads
+  original turns, so the levers reach it only through fragment selection.
+  The code defaults for a config that omits these keys stay off (`false`,
+  `"default"`), so an older `config.toml` keeps its previous behaviour until
+  the keys are added. `relations_v2` changes the extraction prompt of new
+  ingests only; stored facts are not re-extracted.
 
 ## [0.5.5] - 2026-11-22
 

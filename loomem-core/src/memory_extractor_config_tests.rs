@@ -191,11 +191,6 @@ fn extraction_system_prompt_bytes_are_pinned() {
             "80d5a6e5f56cb4fbd75a4573b7d07626ac297ec17681932e60d3f4e1f56af12e",
         ),
         (
-            "shipped",
-            build_extraction_prompt(&shipped_extraction_config(), date),
-            "573876af7f38228ba4a8ed5a23ee3712818287ac78ea7bdb2254ceb93fb68a3f",
-        ),
-        (
             "prompt_and_filter",
             build_extraction_prompt(
                 &with_grounding(
@@ -211,6 +206,20 @@ fn extraction_system_prompt_bytes_are_pinned() {
         assert_eq!(prompt_sha256(&prompt), expected, "{name} prompt drifted");
         assert!(!prompt.contains(prompt_variant::NOTICE), "{name}");
     }
+}
+
+/// The shipped `config.toml` selects `prompt_variant = "relations_v2"` since
+/// v0.6.0 (holdout-200 candidate set), so the shipped prompt is the
+/// `relations_v2` pin of the next test, not the default one.
+#[test]
+fn shipped_extraction_prompt_is_the_relations_v2_pin() {
+    let prompt = build_extraction_prompt(&shipped_extraction_config(), "2024-03-20");
+    assert!(prompt.contains(prompt_variant::NOTICE_V2));
+    assert_eq!(
+        prompt_sha256(&prompt),
+        "7d52ce9f36c436dbf0c39d93045bcd0e178ae49db6c2e8621d970601d62052e5",
+        "shipped prompt drifted"
+    );
 }
 
 /// Golden pin of the `relations` and `relations_v2` system-prompt bytes

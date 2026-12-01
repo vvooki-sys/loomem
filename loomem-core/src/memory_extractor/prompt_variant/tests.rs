@@ -53,17 +53,17 @@ fn prompt_variant_parses_every_value_and_rejects_unknown_values() {
 }
 
 #[test]
-fn shipped_config_spells_out_the_default_variant() {
+fn shipped_config_spells_out_the_shipped_variant() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../config.toml");
     let content = std::fs::read_to_string(path).unwrap();
     let table: toml::Table = toml::from_str(&content).unwrap();
     assert_eq!(
         table["knowledge_extraction"]["prompt_variant"].as_str(),
-        Some("default")
+        Some("relations_v2")
     );
     assert_eq!(
         shipped_extraction_config().prompt_variant,
-        ExtractionPromptVariant::Default
+        ExtractionPromptVariant::RelationsV2
     );
 }
 
