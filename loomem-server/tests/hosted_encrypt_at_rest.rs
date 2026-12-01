@@ -324,11 +324,26 @@ async fn legacy_plaintext_is_backfilled_rekeyed_and_audited() {
         .as_str()
         .unwrap_or_default()
         .contains("checkpoint"));
+    // A scheduler-style checkpoint older than the seven-day window is refused
+    // too; a fresh one (dated today) is accepted and named in the trace.
     std::fs::create_dir_all(
         root.path()
-            .join("engine/a/live/backups/checkpoint-2026-01-01T00-00-00"),
+            .join("engine/a/live/backups/checkpoint-2026-01-01-000000"),
     )
     .unwrap();
+    let old = client
+        .call(json!({"cmd":"encrypt_backfill","context":a,"op_id":"old","args":{}}))
+        .await;
+    assert_eq!(old["ok"], json!(false), "{old}");
+    assert!(old["error"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("older than 7 days"));
+    let checkpoint = format!(
+        "checkpoint-{}-120000",
+        chrono::Utc::now().format("%Y-%m-%d")
+    );
+    std::fs::create_dir_all(root.path().join("engine/a/live/backups").join(&checkpoint)).unwrap();
 
     let first_op = format!("op-{}", client.next + 1);
     let first = client
@@ -426,11 +441,7 @@ async fn legacy_plaintext_is_backfilled_rekeyed_and_audited() {
         .map(|entry| std::fs::read_to_string(entry.path()).unwrap_or_default())
         .collect();
     assert!(
-        trace.contains(&format!(
-            "{}{}",
-            op_hex("checkpoint-2026-01-01T00-00-00"),
-            op_hex(&first_op)
-        )),
+        trace.contains(&format!("{}{}", op_hex(&checkpoint), op_hex(&first_op))),
         "trace names the checkpoint and the first backfill's op_id: {trace}"
     );
 }

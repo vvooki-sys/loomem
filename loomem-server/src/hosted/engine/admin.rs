@@ -32,6 +32,7 @@
 //! commands: `open_scope` already fails in the strict lineage scan of
 //! `check_index_drift`, so a wrong or missing master key is refused at open.
 use super::*;
+use anyhow::ensure;
 use loomem_core::backfill_trace::TraceLog;
 use loomem_core::encrypt_backfill::{
     run_encrypt_backfill, BackfillProgress, EncryptBackfillParams,
@@ -135,13 +136,13 @@ fn quiesced_scope(
     Ok((entry.runtime.state.clone(), entry.runtime.root.clone()))
 }
 
-/// Maintenance shares the bounded native I/O lane with scope opens, so N
-/// concurrent migrations cannot add N unbounded RocksDB scans to the process.
+/// One maintenance scan at a time per process, on a lane of its own: the
+/// scope open/restore lanes stay free while a migration runs for hours.
 async fn blocking<F>(work: F) -> Result<Value>
 where
     F: FnOnce() -> Result<Value> + Send + 'static,
 {
-    super::super::state::native_io(work).await
+    super::super::state::maintenance_io(work).await
 }
 
 /// The core backfill is an `async fn` whose only awaits are the optional
@@ -243,21 +244,50 @@ fn hex(text: &str) -> String {
     text.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Newest entry of the generation's `backups/` directory; the scheduler's
-/// backup worker and the owner's `engine_backup` both write there.
+/// Newest entry of the generation's `backups/` directory (the scheduler's
+/// backup worker and the owner's `engine_backup` both write there, zero
+/// padded, so the lexicographic maximum is the newest), no older than the
+/// admin endpoint's seven-day window: by the date in a scheduler-style name
+/// `checkpoint-YYYY-MM-DD-…`, otherwise by the directory's modification time.
 fn newest_checkpoint(root: &Path) -> Result<String> {
-    let mut names: Vec<String> = std::fs::read_dir(root.join("backups"))
+    let mut entries: Vec<(String, PathBuf)> = std::fs::read_dir(root.join("backups"))
         .ok()
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
         .filter(|entry| entry.path().is_dir())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .map(|entry| {
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                entry.path(),
+            )
+        })
         .collect();
-    names.sort();
-    names.pop().context(
+    entries.sort();
+    let (name, path) = entries.pop().context(
         "encrypt_backfill requires a checkpoint of this generation or an explicit snapshot_token",
-    )
+    )?;
+    ensure!(
+        checkpoint_is_fresh(&name, &path),
+        "newest checkpoint {name} is older than 7 days; take a new one or pass snapshot_token"
+    );
+    Ok(name)
+}
+
+fn checkpoint_is_fresh(name: &str, path: &Path) -> bool {
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+    let dated = name
+        .strip_prefix("checkpoint-")
+        .and_then(|rest| rest.get(..10))
+        .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok());
+    match dated {
+        Some(date) => (chrono::Utc::now().date_naive() - date).num_days() <= 7,
+        None => std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| std::time::SystemTime::now().duration_since(modified).ok())
+            .is_some_and(|age| age <= WINDOW),
+    }
 }
 
 fn bounded(args: Option<&Value>, key: &str, default: u64, min: u64, max: u64) -> Result<u64> {

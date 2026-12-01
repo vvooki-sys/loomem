@@ -18,7 +18,7 @@ use tokio::task::JoinHandle;
 
 const CURRENT_SCHEMA_VERSION: u32 = 13;
 mod native_io;
-pub(super) use native_io::native_io;
+pub(super) use native_io::{maintenance_io, native_io};
 #[cfg(test)]
 mod native_tests;
 
