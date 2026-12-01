@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`encryption`, the non-secret snapshot of `GET /v1/encryption/status`) and
   `undecodable_chunks`; the scoped jobs `encrypt_backfill` and
   `rekey_name_index` run the ADR-013 backfill and the name-index rekey for one
-  scope over the JSONL protocol, with the result delivered by `await`. Each
+  quiesced scope over the JSONL protocol, with the result delivered by `await`;
+  `revoke` waits for a running maintenance job instead of aborting it. Each
   scope open logs the encryption startup line. A scope the current key cannot
   decode is refused at `open_scope`, which the new tests pin down.
 

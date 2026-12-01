@@ -1,11 +1,22 @@
 //! Scope status and encryption-at-rest maintenance for the shared engine.
 //!
 //! `status` reports the scope's encryption state next to the retrieval
-//! counters. Two maintenance commands run as ordinary scoped jobs (`await`,
-//! `revoke` and epoch rules apply unchanged): `encrypt_backfill` (ADR-013 §7,
-//! idempotent re-encryption of legacy plaintext rows) and `rekey_name_index`
-//! (ADR-013 §4, plaintext index suffixes → HMAC tokens). Neither is routed
-//! through the scheduler: its worker table is fixed and returns no result.
+//! counters. Two maintenance commands run the ADR-013 migrations for one
+//! scope: `encrypt_backfill` (§7, idempotent re-encryption of legacy
+//! plaintext rows) and `rekey_name_index` (§4, plaintext index suffixes →
+//! HMAC tokens). Neither is routed through the scheduler: its worker table
+//! is fixed and returns no result.
+//!
+//! Both rewrite rows that ingest, extraction and the scheduler also write,
+//! and `rekey_name_index` reads each entity without the store's lifecycle
+//! lock. They therefore run only on a **quiesced** scope: `quiesce` has
+//! refused further jobs, stopped the scheduler and drained the queues, so a
+//! maintenance job is the scope's only writer. The work is synchronous
+//! RocksDB IO and runs on the blocking pool; it has no cooperative checkpoint,
+//! so its write phase is durable from the start and `revoke` waits for it
+//! instead of aborting it (a revoked, half-rekeyed scope would otherwise keep
+//! its database open past the acknowledgement). Afterwards the owner revokes
+//! and reopens the scope at a new epoch, as after a restore.
 //!
 //! A scope whose rows the current key cannot decode never reaches these
 //! commands: `open_scope` already fails in the strict lineage scan of
@@ -57,17 +68,16 @@ pub(super) fn status(engine: &SharedEngine, context: ScopeContext) -> Result<Val
     ))
 }
 
-/// Accepts one maintenance job for the scope; the result arrives via `await`.
+/// Accepts one maintenance job for a quiesced scope; the result arrives via
+/// `await`. Parameters are validated here, before any job exists.
 pub(super) async fn handle(engine: &mut SharedEngine, request: Request) -> Result<Value> {
     let context = request.context()?;
     let operation = request.operation()?;
-    engine.ensure_job_available(&operation, &context)?;
-    let state = engine.live_state(&context)?;
+    let (state, root) = quiesced_scope(engine, &context)?;
     let task = match request.cmd.as_str() {
         "encrypt_backfill" => {
-            let root = engine.scopes[&context.scope].runtime.root.clone();
             let params = backfill_params(&operation, request.args.as_ref())?;
-            tokio::spawn(backfill(state, root, params))
+            tokio::spawn(blocking(move || backfill(&state, &root, &params)))
         }
         "rekey_name_index" => tokio::spawn(blocking(move || {
             let (rows_migrated, rows_already_current) = state.graph.rekey_name_index()?;
@@ -78,9 +88,34 @@ pub(super) async fn handle(engine: &mut SharedEngine, request: Request) -> Resul
         })),
         other => bail!("unknown maintenance command: {other}"),
     };
-    let write_phase = Arc::new(WritePhase::new());
+    let write_phase = Arc::new(WritePhase::durable());
     engine.insert_job(operation.clone(), context.clone(), task, write_phase);
     Ok(engine.reply(context, json!({"accepted": true, "op_id": operation})))
+}
+
+/// The scope must be quiesced (its only writer is then this job), bound to
+/// the request context and free of other jobs, so at most one maintenance
+/// job runs per scope and no `op_id` can be duplicated.
+fn quiesced_scope(
+    engine: &SharedEngine,
+    context: &ScopeContext,
+) -> Result<(Arc<crate::AppState>, PathBuf)> {
+    engine.ensure_scope_context(context)?;
+    let entry = engine
+        .scopes
+        .get(&context.scope)
+        .context("scope not open")?;
+    if !entry.runtime.is_quiesced() {
+        bail!("maintenance requires a quiesced scope")
+    }
+    if engine
+        .jobs
+        .values()
+        .any(|job| job.context.scope == context.scope)
+    {
+        bail!("scope still has accepted jobs; await or revoke them first")
+    }
+    Ok((entry.runtime.state.clone(), entry.runtime.root.clone()))
 }
 
 async fn blocking<F>(work: F) -> Result<Value>
@@ -92,15 +127,23 @@ where
         .context("join blocking maintenance job")?
 }
 
-async fn backfill(
-    state: Arc<crate::AppState>,
-    root: PathBuf,
-    params: EncryptBackfillParams,
-) -> Result<Value> {
+/// The core backfill is an `async fn` whose only awaits are the optional
+/// inter-batch sleeps, so it is driven on the blocking thread by a private
+/// current-thread runtime instead of occupying an async worker for the scan.
+fn backfill(state: &crate::AppState, root: &Path, params: &EncryptBackfillParams) -> Result<Value> {
     let trace_dir = root.join(TRACE_DIR);
     std::fs::create_dir_all(&trace_dir).context("create backfill trace directory")?;
     let trace = TraceLog::new(&trace_dir.to_string_lossy());
-    let progress = run_encrypt_backfill(&state.store, &state.graph, &params, &trace).await?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .context("backfill runtime")?;
+    let progress = runtime.block_on(run_encrypt_backfill(
+        &state.store,
+        &state.graph,
+        params,
+        &trace,
+    ))?;
     Ok(serde_json::to_value(progress)?)
 }
 

@@ -5,13 +5,14 @@
 //! binary serialize on one mutex and restore the environment afterwards.
 #![cfg(feature = "hosted-engine")]
 
+use loomem_core::graph::GraphStore;
 use loomem_core::storage::RocksDbStore;
 use loomem_core::Config;
 use loomem_server::hosted::{serve, ServeLimits, SharedEngine};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -132,6 +133,10 @@ impl Client {
             .await
     }
 
+    async fn quiesce(&mut self, context: &Value) {
+        self.ok(json!({"cmd":"quiesce","context":context})).await;
+    }
+
     async fn store(&mut self, context: &Value, content: &str) {
         let reply = self
             .job(
@@ -154,7 +159,11 @@ impl Client {
 }
 
 fn context(scope: &str) -> Value {
-    json!({"actor": "alice", "scope": scope, "epoch": 1})
+    context_at(scope, 1)
+}
+
+fn context_at(scope: &str, epoch: i64) -> Value {
+    json!({"actor": "alice", "scope": scope, "epoch": epoch})
 }
 
 fn scope_rocksdb(root: &Path, scope: &str) -> PathBuf {
@@ -236,9 +245,31 @@ async fn backfill_under_noop_provider_is_refused() {
     let status = client.ok(json!({"cmd":"status","context":a})).await;
     assert_eq!(status["encryption"]["enabled"], json!(false));
     assert_eq!(status["encryption"]["provider"], json!("noop"));
+    let live = client
+        .call(json!({"cmd":"encrypt_backfill","context":a,"op_id":"live","args":{}}))
+        .await;
+    assert_eq!(
+        live["ok"],
+        json!(false),
+        "maintenance needs a quiesced scope: {live}"
+    );
+    client.quiesce(&a).await;
     let refused = client.job("encrypt_backfill", &a, None, json!({})).await;
     assert_eq!(refused["ok"], json!(false), "{refused}");
     client.shutdown().await;
+}
+
+fn seed_plaintext_entity(root: &Path, scope: &str) {
+    let store = RocksDbStore::open(scope_rocksdb(root, scope), &config(root).storage.rocksdb)
+        .expect("reopen scope database");
+    let graph = GraphStore::new(Arc::new(store));
+    graph
+        .get_or_create_entity("Carol White", "Person", &["CW".to_string()], scope)
+        .expect("seed entity");
+}
+
+fn op_hex(op: &str) -> String {
+    op.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[tokio::test]
@@ -252,14 +283,21 @@ async fn legacy_plaintext_is_backfilled_rekeyed_and_audited() {
         client.store(&a, "legacy plaintext one").await;
         client.store(&a, "legacy plaintext two").await;
         client.shutdown().await;
+        seed_plaintext_entity(root.path(), "a");
     }
+    let plaintext_name = raw_rows(root.path(), "a", b"graph:s:a:name:");
+    assert_eq!(plaintext_name.len(), 1, "one plaintext name index row");
+    assert!(plaintext_name[0].0.ends_with(b"carol white"));
+
     let _env = EnvGuard::keyed();
     let mut client = Client::start(root.path());
     assert_eq!(client.open(&a).await["ok"], json!(true));
     let status = client.ok(json!({"cmd":"status","context":a})).await;
     assert_eq!(status["encryption"]["enabled"], json!(true));
     assert_eq!(status["undecodable_chunks"], json!(0), "legacy rows decode");
+    client.quiesce(&a).await;
 
+    let first_op = format!("op-{}", client.next + 1);
     let first = client
         .job("encrypt_backfill", &a, None, json!({"batch_size": 1}))
         .await;
@@ -282,7 +320,12 @@ async fn legacy_plaintext_is_backfilled_rekeyed_and_audited() {
 
     let rekey = client.job("rekey_name_index", &a, None, json!({})).await;
     assert_eq!(rekey["ok"], json!(true), "{rekey}");
-    assert!(rekey["result"]["rows_migrated"].is_u64());
+    assert!(
+        rekey["result"]["rows_migrated"].as_u64().unwrap_or(0) >= 1,
+        "name and alias rows move to HMAC tokens: {rekey}"
+    );
+    let again = client.job("rekey_name_index", &a, None, json!({})).await;
+    assert_eq!(again["result"]["rows_migrated"], json!(0), "{again}");
 
     let status = client.ok(json!({"cmd":"status","context":a})).await;
     assert_eq!(status["undecodable_chunks"], json!(0), "{status}");
@@ -300,12 +343,85 @@ async fn legacy_plaintext_is_backfilled_rekeyed_and_audited() {
         .call(json!({"cmd":"encrypt_backfill","context":a,"op_id":"large","args":{"inter_batch_sleep_ms":5000}}))
         .await;
     assert_eq!(too_large["ok"], json!(false), "{too_large}");
+    // The quiesced scope is released at a new epoch and reopens cleanly:
+    // the maintenance jobs left no database handle behind.
+    let revoked = client
+        .call(json!({"cmd":"revoke","context":context_at("a", 2)}))
+        .await;
+    assert_eq!(revoked["ok"], json!(true), "{revoked}");
+    let reopened = client.open(&context_at("a", 2)).await;
+    assert_eq!(reopened["ok"], json!(true), "{reopened}");
     client.shutdown().await;
 
     for (_, value) in raw_rows(root.path(), "a", b"chunk:L0:") {
         let envelope: Value = serde_json::from_slice(&value).expect("JSON envelope");
         assert_eq!(envelope["content"], json!(""));
     }
+    for prefix in [&b"graph:s:a:name:"[..], &b"graph:s:a:alias:"[..]] {
+        for (key, _) in raw_rows(root.path(), "a", prefix) {
+            let suffix = &key[prefix.len()..];
+            assert_eq!(
+                suffix.len(),
+                64,
+                "HMAC token suffix: {}",
+                String::from_utf8_lossy(&key)
+            );
+            assert!(suffix.iter().all(u8::is_ascii_hexdigit));
+        }
+    }
+    let trace_dir = root.path().join("engine/a/live").join("backfill-trace");
+    let trace: String = std::fs::read_dir(&trace_dir)
+        .expect("trace directory in the scope generation")
+        .filter_map(Result::ok)
+        .map(|entry| std::fs::read_to_string(entry.path()).unwrap_or_default())
+        .collect();
+    assert!(
+        trace.contains(&format!("-hosted-{}", op_hex(&first_op))),
+        "trace names the first backfill's op_id: {trace}"
+    );
+}
+
+/// `revoke` during a maintenance job waits for the blocking work: the
+/// acknowledgement comes after the job, and the generation reopens without a
+/// lingering database lock.
+#[tokio::test]
+async fn revoke_waits_for_a_running_maintenance_job() {
+    let root = tempfile::tempdir().unwrap();
+    let a = context("a");
+    {
+        let _env = EnvGuard::plaintext();
+        let mut client = Client::start(root.path());
+        assert_eq!(client.open(&a).await["ok"], json!(true));
+        for n in 0..4 {
+            client.store(&a, &format!("legacy row {n}")).await;
+        }
+        client.shutdown().await;
+    }
+    let _env = EnvGuard::keyed();
+    let mut client = Client::start(root.path());
+    assert_eq!(client.open(&a).await["ok"], json!(true));
+    client.quiesce(&a).await;
+    client
+        .ok(json!({"cmd":"encrypt_backfill","context":a,"op_id":"slow",
+            "args":{"batch_size":1,"inter_batch_sleep_ms":400}}))
+        .await;
+    let started = Instant::now();
+    let revoked = client
+        .call(json!({"cmd":"revoke","context":context_at("a", 2)}))
+        .await;
+    assert_eq!(revoked["ok"], json!(true), "{revoked}");
+    assert!(
+        started.elapsed() >= Duration::from_millis(800),
+        "revocation waited for the backfill: {:?}",
+        started.elapsed()
+    );
+    let reopened = client.open(&context_at("a", 2)).await;
+    assert_eq!(reopened["ok"], json!(true), "{reopened}");
+    let status = client
+        .ok(json!({"cmd":"status","context":context_at("a", 2)}))
+        .await;
+    assert_eq!(status["undecodable_chunks"], json!(0), "{status}");
+    client.shutdown().await;
 }
 
 /// Opens a scope written under `KEY_A` again under another key, or no key.
