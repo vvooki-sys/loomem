@@ -25,14 +25,17 @@ EXTRACTION = {"max_completion_tokens": 16384, "input_chunk_tokens": 4000, "split
 SOURCE = "00000000-0000-4000-8000-000000000001"
 FACT = "00000000-0000-4000-8000-000000000002"
 PROXY_TOKEN = "p" * 64
-# The repo config.toml on feat/search-state-followup at 57cd194b (PR #213: the six state_followup_* keys
-# added after vector_fill_missing) and the sha256 of the effective config it renders at the fingerprint
+# The repo config.toml of the candidate-defaults change (vector_fill_missing, state_followup_enabled,
+# tolerate_trailing_json on and prompt_variant = "relations_v2"; the lever keys themselves were added by
+# PR #199, #211/#212 and #213) and the sha256 of the effective config it renders at the fingerprint
 # placeholders with ``embedding_model_path`` masked to MODEL_PLACEHOLDER (the only line that depends on the
-# test's temporary directory; everything else is binding-independent). The hash was produced by the
-# pre-lever renderer (pristine bench/longmemeval at f28acce7, identical to 920edd00) on that config.toml:
-# the lever-less rendering of the lever-aware code must stay byte-identical to it.
-PINNED_TEMPLATE_SHA256 = "a72c4b9fa93bc7e637083f64f6796b6e0f39dc9eec4da70d26fbc95c548763b2"
-PINNED_MASKED_CONFIG_SHA256 = "f747d936b8e23e7ee66680f19d6a8dd59d3e9689061f5e6012e2a611adfc9c52"
+# test's temporary directory; everything else is binding-independent). Both hashes are re-derived on every
+# config.toml change: the template hash with ``shasum -a 256 config.toml``, the masked hash by rendering
+# that config.toml with the pre-lever renderer (``git archive f28acce7 bench/longmemeval``,
+# ``evaluation_config(...)`` without levers): the lever-less rendering of the lever-aware code must stay
+# byte-identical to it.
+PINNED_TEMPLATE_SHA256 = "1efc719be250d8ab184cf4c48df9d665912f55c68ddc13dacd6e7b8fedc3b334"
+PINNED_MASKED_CONFIG_SHA256 = "883b758200d35a6048d70a2dd24eb66ff893f2a1f52bb107314a4878154c31c9"
 MODEL_PLACEHOLDER = "/loomem-evaluation-model"
 # The r5 holdout campaign (holdout-200-2026-11-25-r5): its frozen template and the pinned effective config.
 R5_CAMPAIGN = Path.home() / "loomem-campaigns/lme-validation-2026-11/evidence/holdout-200-2026-11-25-r5/campaign.json"
@@ -207,7 +210,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(base, sha(text.encode("utf-8")))
         self.assertEqual(text.count(self.artifacts["model_dir"]), 1)
         if sha(TEMPLATE.read_bytes()) != PINNED_TEMPLATE_SHA256:
-            self.skipTest("config.toml changed since 57cd194b; the pinned rendering is for that template")
+            self.skipTest("config.toml changed since the pins were derived; re-derive PINNED_* for it")
         masked = text.replace(self.artifacts["model_dir"], MODEL_PLACEHOLDER)
         self.assertEqual(sha(masked.encode("utf-8")), PINNED_MASKED_CONFIG_SHA256,
                          "the lever-less effective config must stay byte-identical to the pre-lever renderer")

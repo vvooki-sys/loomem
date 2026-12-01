@@ -95,7 +95,7 @@ fn ids(response: &Value) -> Vec<&str> {
 }
 
 /// The default resolves to `Prefix` (the shipped config.toml is pinned by
-/// core's `shipped_config_keeps_every_lever_off`), so it keeps today's
+/// core's `shipped_config_levers_match_the_candidate_defaults`), so it keeps today's
 /// behaviour: the update shares the first 150 chars and is hidden.
 /// Byte-identity with main is the pinned snapshot in
 /// `evidence/dedup_tests.rs`, not this test.

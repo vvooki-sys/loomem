@@ -17,6 +17,11 @@ one ``key = value`` line. Capability gate: the engine ignores config keys it doe
 know (no deny_unknown_fields), so a non-default lever is accepted only when the pinned
 template (the build's shipped ``config.toml``, "all settings required") carries that
 key in that section; otherwise the lever would be recorded and silently never run.
+The defaults in the table are the r5 reference values, not the pinned template's: on a
+template that already ships a lever on (the repo ``config.toml`` since v0.6.0 turns on
+four of them) a lever equal to the r5 default is dropped and the template's value stays,
+so such a template cannot be switched back to the r5 value through ``--engine-lever``;
+preflight #10 takes a lever's baseline from the template (paid_preflight_probes).
 """
 import hashlib
 import json

@@ -329,7 +329,7 @@ fn default_boost_is_byte_identical() {
     engine(1.0).promote_latest_state(query, &mut pool, &store);
     assert_eq!(bits(&pool), before);
     // The shipped config.toml default (1.0) is asserted by
-    // `config::search_validation::tests::shipped_config_keeps_every_lever_off`.
+    // `config::search_validation::tests::shipped_config_levers_match_the_candidate_defaults`.
 }
 
 #[test]
