@@ -67,8 +67,13 @@ impl ScopeServices {
         config.storage.data_dir = root.to_path_buf();
         std::fs::create_dir_all(root).context("create Hosted scope root")?;
         let (store, tantivy) = open_storage(&config, root, rebuild)?;
-        // Non-secret snapshot (provider, fingerprint, DEK count), as main.rs logs it.
-        tracing::info!("{}", store.encryption_provider().status().startup_line());
+        // Non-secret snapshot (provider, fingerprint, DEK count), as main.rs logs
+        // it, plus the scope root so several scopes can be told apart.
+        tracing::info!(
+            "{} root={}",
+            store.encryption_provider().status().startup_line(),
+            root.display()
+        );
         let store = Arc::new(store);
         let tantivy = Arc::new(tokio::sync::Mutex::new(tantivy));
         store.validate_and_record_embedding_dim(config.llm.embedding_dim)?;

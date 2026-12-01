@@ -254,9 +254,26 @@ async fn backfill_under_noop_provider_is_refused() {
         "maintenance needs a quiesced scope: {live}"
     );
     client.quiesce(&a).await;
+    std::fs::create_dir_all(
+        root.path()
+            .join("engine/a/live/backups/checkpoint-synthetic"),
+    )
+    .unwrap();
     let refused = client.job("encrypt_backfill", &a, None, json!({})).await;
     assert_eq!(refused["ok"], json!(false), "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("disabled"),
+        "the core refuses a plaintext rewrite: {refused}"
+    );
     client.shutdown().await;
+    // The failed run left a `failed` progress record, not a `running` one.
+    let progress = raw_rows(root.path(), "a", b"meta:encrypt_backfill:progress");
+    assert_eq!(progress.len(), 1);
+    let record: Value = serde_json::from_slice(&progress[0].1).expect("progress record");
+    assert_eq!(record["status"], json!("failed"), "{record}");
 }
 
 fn seed_plaintext_entity(root: &Path, scope: &str) {
@@ -296,6 +313,22 @@ async fn legacy_plaintext_is_backfilled_rekeyed_and_audited() {
     assert_eq!(status["encryption"]["enabled"], json!(true));
     assert_eq!(status["undecodable_chunks"], json!(0), "legacy rows decode");
     client.quiesce(&a).await;
+
+    // Without a checkpoint of the generation or an explicit snapshot token the
+    // rewrite is refused at acceptance; the operator checkpoints first.
+    let unbacked = client
+        .call(json!({"cmd":"encrypt_backfill","context":a,"op_id":"unbacked","args":{}}))
+        .await;
+    assert_eq!(unbacked["ok"], json!(false), "{unbacked}");
+    assert!(unbacked["error"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("checkpoint"));
+    std::fs::create_dir_all(
+        root.path()
+            .join("engine/a/live/backups/checkpoint-2026-01-01T00-00-00"),
+    )
+    .unwrap();
 
     let first_op = format!("op-{}", client.next + 1);
     let first = client
@@ -343,6 +376,23 @@ async fn legacy_plaintext_is_backfilled_rekeyed_and_audited() {
         .call(json!({"cmd":"encrypt_backfill","context":a,"op_id":"large","args":{"inter_batch_sleep_ms":5000}}))
         .await;
     assert_eq!(too_large["ok"], json!(false), "{too_large}");
+    let stale = client
+        .call(json!({"cmd":"encrypt_backfill","context":a,"op_id":"stale",
+            "args":{"snapshot_token":"snap-20200101-hosted-ab"}}))
+        .await;
+    assert_eq!(
+        stale["ok"],
+        json!(false),
+        "a snapshot token older than 7 days: {stale}"
+    );
+    let with_args = client
+        .call(json!({"cmd":"rekey_name_index","context":a,"op_id":"args","args":{"batch_size":1}}))
+        .await;
+    assert_eq!(
+        with_args["ok"],
+        json!(false),
+        "rekey takes no arguments: {with_args}"
+    );
     // The quiesced scope is released at a new epoch and reopens cleanly:
     // the maintenance jobs left no database handle behind.
     let revoked = client
@@ -376,8 +426,12 @@ async fn legacy_plaintext_is_backfilled_rekeyed_and_audited() {
         .map(|entry| std::fs::read_to_string(entry.path()).unwrap_or_default())
         .collect();
     assert!(
-        trace.contains(&format!("-hosted-{}", op_hex(&first_op))),
-        "trace names the first backfill's op_id: {trace}"
+        trace.contains(&format!(
+            "{}{}",
+            op_hex("checkpoint-2026-01-01T00-00-00"),
+            op_hex(&first_op)
+        )),
+        "trace names the checkpoint and the first backfill's op_id: {trace}"
     );
 }
 
@@ -401,9 +455,10 @@ async fn revoke_waits_for_a_running_maintenance_job() {
     let mut client = Client::start(root.path());
     assert_eq!(client.open(&a).await["ok"], json!(true));
     client.quiesce(&a).await;
+    let token = format!("snap-{}-test-ab", chrono::Utc::now().format("%Y%m%d"));
     client
         .ok(json!({"cmd":"encrypt_backfill","context":a,"op_id":"slow",
-            "args":{"batch_size":1,"inter_batch_sleep_ms":400}}))
+            "args":{"batch_size":1,"inter_batch_sleep_ms":400,"snapshot_token":token}}))
         .await;
     let started = Instant::now();
     let revoked = client

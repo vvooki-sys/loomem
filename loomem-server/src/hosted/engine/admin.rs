@@ -18,12 +18,25 @@
 //! its database open past the acknowledgement). Afterwards the owner revokes
 //! and reopens the scope at a new epoch, as after a restore.
 //!
+//! `encrypt_backfill` rewrites every legacy row, so it keeps the HTTP API's
+//! operator control: the request names a fresh snapshot through
+//! `args.snapshot_token` (same shape and 7-day window as the admin endpoint),
+//! or the generation must hold at least one RocksDB checkpoint, whose name
+//! then forms the token. A failed run leaves a `failed` progress record, as
+//! the HTTP handler does, instead of a `running` one forever.
+//!
+//! The process waits for a running job at shutdown as it does at `revoke`;
+//! the owner should not stop the engine during a maintenance window.
+//!
 //! A scope whose rows the current key cannot decode never reaches these
 //! commands: `open_scope` already fails in the strict lineage scan of
 //! `check_index_drift`, so a wrong or missing master key is refused at open.
 use super::*;
 use loomem_core::backfill_trace::TraceLog;
-use loomem_core::encrypt_backfill::{run_encrypt_backfill, EncryptBackfillParams};
+use loomem_core::encrypt_backfill::{
+    run_encrypt_backfill, BackfillProgress, EncryptBackfillParams,
+};
+use loomem_core::storage::keys::ENCRYPT_BACKFILL_PROGRESS_KEY;
 
 const DEFAULT_BATCH_SIZE: usize = 500;
 const MAX_BATCH_SIZE: usize = 5_000;
@@ -74,10 +87,14 @@ pub(super) async fn handle(engine: &mut SharedEngine, request: Request) -> Resul
     let context = request.context()?;
     let operation = request.operation()?;
     let (state, root) = quiesced_scope(engine, &context)?;
+    let args = request.args.as_ref();
     let task = match request.cmd.as_str() {
         "encrypt_backfill" => {
-            let params = backfill_params(&operation, request.args.as_ref())?;
+            let params = backfill_params(&operation, &root, args)?;
             tokio::spawn(blocking(move || backfill(&state, &root, &params)))
+        }
+        "rekey_name_index" if args.is_some_and(|args| args != &json!({})) => {
+            bail!("rekey_name_index takes no arguments")
         }
         "rekey_name_index" => tokio::spawn(blocking(move || {
             let (rows_migrated, rows_already_current) = state.graph.rekey_name_index()?;
@@ -118,13 +135,13 @@ fn quiesced_scope(
     Ok((entry.runtime.state.clone(), entry.runtime.root.clone()))
 }
 
+/// Maintenance shares the bounded native I/O lane with scope opens, so N
+/// concurrent migrations cannot add N unbounded RocksDB scans to the process.
 async fn blocking<F>(work: F) -> Result<Value>
 where
     F: FnOnce() -> Result<Value> + Send + 'static,
 {
-    tokio::task::spawn_blocking(work)
-        .await
-        .context("join blocking maintenance job")?
+    super::super::state::native_io(work).await
 }
 
 /// The core backfill is an `async fn` whose only awaits are the optional
@@ -138,48 +155,120 @@ fn backfill(state: &crate::AppState, root: &Path, params: &EncryptBackfillParams
         .enable_time()
         .build()
         .context("backfill runtime")?;
-    let progress = runtime.block_on(run_encrypt_backfill(
+    let run = runtime.block_on(run_encrypt_backfill(
         &state.store,
         &state.graph,
         params,
         &trace,
-    ))?;
-    Ok(serde_json::to_value(progress)?)
+    ));
+    match run {
+        Ok(progress) => Ok(serde_json::to_value(progress)?),
+        Err(error) => {
+            record_failure(&state.store, params, &trace, &error);
+            Err(error)
+        }
+    }
 }
 
-/// `snapshot_token` follows the ADR-013 §7 shape
-/// (`snap-{YYYYMMDD}-{instance}-{hex}`) with the job's `op_id` hex-encoded,
-/// so a trace line can be matched to the Hosted operation that produced it.
-/// `batch_size` and `inter_batch_sleep_ms` come from `args` within fixed caps.
-fn backfill_params(operation: &str, args: Option<&Value>) -> Result<EncryptBackfillParams> {
+/// Mirrors the HTTP handler: a failed run leaves a `failed` record under the
+/// progress key and a trace line, never a `running` record forever.
+fn record_failure(
+    store: &loomem_core::storage::RocksDbStore,
+    params: &EncryptBackfillParams,
+    trace: &TraceLog,
+    error: &anyhow::Error,
+) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    let failed = BackfillProgress {
+        status: "failed".to_string(),
+        snapshot_token: params.snapshot_token.clone(),
+        started_at: now,
+        updated_at: now,
+        per_class: Default::default(),
+        error: Some(format!("{error:#}")),
+    };
+    if let Ok(bytes) = serde_json::to_vec(&failed) {
+        let _ = store.put(ENCRYPT_BACKFILL_PROGRESS_KEY, &bytes);
+    }
+    trace.emit(
+        "encrypt_backfill_error",
+        json!({ "error": format!("{error:#}") }),
+    );
+}
+
+/// `batch_size` and `inter_batch_sleep_ms` come from `args` within fixed
+/// caps. `snapshot_token` is the operator's statement that a fresh snapshot
+/// exists: given explicitly it must satisfy the admin endpoint's validation;
+/// absent, the generation must hold a checkpoint and the token is derived
+/// from the newest one plus the job's `op_id`, so a trace line names both.
+fn backfill_params(
+    operation: &str,
+    root: &Path,
+    args: Option<&Value>,
+) -> Result<EncryptBackfillParams> {
     let batch_size = bounded(
         args,
         "batch_size",
         DEFAULT_BATCH_SIZE as u64,
+        1,
         MAX_BATCH_SIZE as u64,
     )?;
-    let inter_batch_sleep_ms = bounded(args, "inter_batch_sleep_ms", 0, MAX_INTER_BATCH_SLEEP_MS)?;
-    let date = chrono::Utc::now().format("%Y%m%d");
-    let hex: String = operation
-        .bytes()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let inter_batch_sleep_ms =
+        bounded(args, "inter_batch_sleep_ms", 0, 0, MAX_INTER_BATCH_SLEEP_MS)?;
+    let snapshot_token = match args.and_then(|args| args.get("snapshot_token")) {
+        Some(token) => {
+            let token = token.as_str().context("snapshot_token must be a string")?;
+            let today = chrono::Utc::now().date_naive();
+            crate::handlers::backfill_encrypt::validate_snapshot_token(token, today)
+                .map_err(|reason| anyhow::anyhow!(reason))?;
+            token.to_owned()
+        }
+        None => {
+            let checkpoint = newest_checkpoint(root)?;
+            let date = chrono::Utc::now().format("%Y%m%d");
+            format!("snap-{date}-hosted-{}{}", hex(&checkpoint), hex(operation))
+        }
+    };
     Ok(EncryptBackfillParams {
-        snapshot_token: format!("snap-{date}-hosted-{hex}"),
+        snapshot_token,
         batch_size: usize::try_from(batch_size).context("batch_size")?,
         inter_batch_sleep_ms,
     })
 }
 
-fn bounded(args: Option<&Value>, key: &str, default: u64, max: u64) -> Result<u64> {
+fn hex(text: &str) -> String {
+    text.bytes().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Newest entry of the generation's `backups/` directory; the scheduler's
+/// backup worker and the owner's `engine_backup` both write there.
+fn newest_checkpoint(root: &Path) -> Result<String> {
+    let mut names: Vec<String> = std::fs::read_dir(root.join("backups"))
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names.pop().context(
+        "encrypt_backfill requires a checkpoint of this generation or an explicit snapshot_token",
+    )
+}
+
+fn bounded(args: Option<&Value>, key: &str, default: u64, min: u64, max: u64) -> Result<u64> {
     let Some(value) = args.and_then(|args| args.get(key)) else {
         return Ok(default);
     };
     let value = value
         .as_u64()
         .with_context(|| format!("{key} must be a non-negative integer"))?;
-    if value > max || (key == "batch_size" && value == 0) {
-        bail!("{key} out of range (max {max})");
+    if value < min || value > max {
+        bail!("{key} out of range ({min}..={max})");
     }
     Ok(value)
 }
