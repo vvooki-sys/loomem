@@ -1172,7 +1172,7 @@ pub async fn extract_entities_handler(
                 }
                 Err(e) => {
                     trace.emit("batch_error", serde_json::json!({"error": e.to_string(), "batch_size": batch_items.len()}));
-                    tracing::warn!("Extract-entities LLM error: {}", e);
+                    tracing::warn!("Extract-entities LLM error: {:#}", e);
                     processed += batch_items.len() as u32;
                 }
             }
@@ -1820,7 +1820,8 @@ async fn decide_persist_action(
             Ok(class) if class.relation == "extends" => {
                 return PersistAction::Skip;
             }
-            _ => {}
+            Ok(_) => {}
+            Err(e) => tracing::warn!("reprocess: contradiction classification failed: {e:#}"),
         }
     }
     PersistAction::Store(new_chunk)

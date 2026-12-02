@@ -85,10 +85,10 @@ impl ResolvedProvider {
     }
 
     /// Send a request built by [`Self::chat_request`] (or [`Self::authorize`])
-    /// and log the call: DEBUG
-    /// for every call, WARN on a transport error or a non-2xx status. The
-    /// response is returned untouched, so callers keep their own retry and
-    /// parsing. `call_site` is a short static tag such as `"llm.compress"`.
+    /// and log the call at DEBUG, also on a transport error or a non-2xx
+    /// status. The response is returned untouched, so callers keep their own
+    /// retry and parsing, and the caller writes the one WARN line for a
+    /// failed call. `call_site` is a short static tag such as `"llm.compress"`.
     pub async fn send_chat(
         &self,
         request: reqwest::RequestBuilder,
@@ -99,17 +99,12 @@ impl ResolvedProvider {
         let result = request.send().await;
         let latency_ms = started.elapsed().as_millis();
         match &result {
-            Ok(response) if response.status().is_success() => tracing::debug!(
+            Ok(response) => tracing::debug!(
                 "LLM chat: provider={} model={model} site={call_site} status={} latency_ms={latency_ms}",
                 self.name,
                 response.status().as_u16()
             ),
-            Ok(response) => tracing::warn!(
-                "LLM chat failed: provider={} model={model} site={call_site} status={} latency_ms={latency_ms}",
-                self.name,
-                response.status().as_u16()
-            ),
-            Err(e) => tracing::warn!(
+            Err(e) => tracing::debug!(
                 "LLM chat failed: provider={} model={model} site={call_site} error={e} latency_ms={latency_ms}",
                 self.name
             ),

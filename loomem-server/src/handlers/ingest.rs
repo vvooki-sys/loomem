@@ -647,7 +647,7 @@ pub async fn store_handler(
                                                             result_chunk.content = rewritten;
                                                         }
                                                         Err(e) => warn!(
-                                                            "History-preserving rewrite failed, using original: {}",
+                                                            "History-preserving rewrite failed, using original: {:#}",
                                                             e
                                                         ),
                                                     }
@@ -676,7 +676,7 @@ pub async fn store_handler(
                                 }
                             }
                             Err(e) => {
-                                warn!("Contradiction classification failed: {}", e);
+                                warn!("Contradiction classification failed: {:#}", e);
                             }
                         }
                     }

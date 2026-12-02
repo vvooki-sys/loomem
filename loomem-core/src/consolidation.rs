@@ -902,7 +902,7 @@ pub async fn consolidate(
                     }
                 }
                 Err(e) => {
-                    warn!("LLM compression failed for stream {}: {}", stream, e);
+                    warn!("LLM compression failed for stream {}: {:#}", stream, e);
                     errors += sub_group.len();
                     // in_progress cleared by the guard on drop.
                 }

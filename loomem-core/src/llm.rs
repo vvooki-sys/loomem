@@ -600,7 +600,12 @@ pub async fn embed_batch(
     anyhow::bail!("Batch embedding failed after all retries")
 }
 
-/// Compress multiple texts using LLM with regex fallback
+/// Compress multiple texts using LLM with regex fallback.
+///
+/// With `fallback_to_regex`, every failed call falls back to
+/// [`regex_compress`]: a transport error or 429/5xx after one retry, any
+/// other non-2xx status, and a 2xx reply that does not parse, has no choice
+/// or is cut at the output cap. Without it, the error goes to the caller.
 pub async fn compress(
     client: &Client,
     config: &LlmConfig,
@@ -635,124 +640,111 @@ pub async fn compress(
         500,
     );
 
-    let timeout = Duration::from_secs(30);
+    let reply = request_compression(client, &provider, &url, &request_body, texts.len()).await;
+    match reply {
+        Ok(reply) => Ok(reply),
+        Err(e) => {
+            // /157 S3: final LLM failure — counted even when the regex
+            // fallback below softens the outcome.
+            llm_failures().record(LlmFailureKind::Consolidation);
+            if !config.fallback_to_regex {
+                // The caller logs the error; no WARN here (one per failure).
+                return Err(e);
+            }
+            warn!("Compression failed, falling back to regex compression: {e:#}");
+            Ok((
+                regex_compress(&combined_text),
+                Usage {
+                    prompt_tokens: 0,
+                    completion_tokens: 0,
+                },
+            ))
+        }
+    }
+}
 
-    // Try with one retry on failure
+/// One compression call with one retry on a transport error, 429 or 5xx.
+/// Any other non-2xx status and an unusable 2xx reply fail at once.
+/// Retries log at DEBUG; the caller writes the one WARN for a failure.
+async fn request_compression(
+    client: &Client,
+    provider: &ResolvedProvider,
+    url: &str,
+    request_body: &CompletionRequest,
+    text_count: usize,
+) -> Result<(String, Usage)> {
+    let model = request_body.model.as_str();
     for attempt in 1..=2 {
-        debug!(
-            "Compression attempt {} for {} texts (total {} chars)",
-            attempt,
-            texts.len(),
-            combined_text.len()
-        );
-
+        debug!("Compression attempt {attempt} for {text_count} texts");
         let request = provider
-            .authorize(client.post(&url))
+            .authorize(client.post(url))
             .header("Content-Type", "application/json")
-            .json(&request_body)
-            .timeout(timeout);
-        let response = provider
-            .send_chat(request, "llm.compress", &config.compression_model)
-            .await;
-
-        match response {
+            .json(request_body)
+            .timeout(Duration::from_secs(30));
+        match provider.send_chat(request, "llm.compress", model).await {
+            Ok(resp) if resp.status().is_success() => {
+                return parse_compression(resp, model, request_body.limit()).await;
+            }
+            Ok(resp) if attempt < 2 && is_retryable(resp.status()) => {
+                debug!("Compression API error (status {}), retrying", resp.status());
+            }
             Ok(resp) => {
                 let status = resp.status();
-
-                // Retry on rate limit or server errors
-                if (status == 429 || status.is_server_error()) && attempt < 2 {
-                    warn!("Compression API error (status {}), retrying...", status);
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    continue;
-                }
-
-                if status.is_success() {
-                    let body = resp
-                        .json::<CompletionResponse>()
-                        .await
-                        .context("Failed to parse completion response")?;
-
-                    let choice = body
-                        .choices
-                        .into_iter()
-                        .next()
-                        .context("No completion data in response")?;
-                    llm_provider::ensure_not_truncated(
-                        choice.finish_reason.as_deref(),
-                        &config.compression_model,
-                        request_body.limit(),
-                    )?;
-                    let summary = choice.message.content;
-
-                    let usage = body.usage.unwrap_or(Usage {
-                        prompt_tokens: 0,
-                        completion_tokens: 0,
-                    });
-
-                    debug!(
-                        "Successfully compressed to {} chars (tokens: {}+{})",
-                        summary.len(),
-                        usage.prompt_tokens,
-                        usage.completion_tokens
-                    );
-                    return Ok((summary, usage));
-                } else {
-                    let error_text = resp
-                        .text()
-                        .await
-                        .unwrap_or_else(|_| "unknown error".to_string());
-                    warn!(
-                        "Compression API failed with status {}: {}",
-                        status, error_text
-                    );
-                    // /157 S3: final LLM failure — counted even when the
-                    // regex fallback below softens the outcome.
-                    llm_failures().record(LlmFailureKind::Consolidation);
-
-                    if attempt >= 2 && config.fallback_to_regex {
-                        warn!("Falling back to regex compression");
-                        return Ok((
-                            regex_compress(&combined_text),
-                            Usage {
-                                prompt_tokens: 0,
-                                completion_tokens: 0,
-                            },
-                        ));
-                    }
-
-                    anyhow::bail!(
-                        "Compression API failed with status {}: {}",
-                        status,
-                        error_text
-                    );
-                }
+                let error_text = resp
+                    .text()
+                    .await
+                    .unwrap_or_else(|_| "unknown error".to_string());
+                anyhow::bail!(
+                    "Compression API failed with status {}: {}",
+                    status,
+                    error_text
+                );
+            }
+            Err(e) if attempt < 2 => {
+                debug!("Compression request failed (attempt {attempt}): {e}");
             }
             Err(e) => {
-                warn!("Compression request failed (attempt {}): {}", attempt, e);
-
-                if attempt < 2 {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    continue;
-                }
-
-                llm_failures().record(LlmFailureKind::Consolidation);
-                if config.fallback_to_regex {
-                    warn!("Falling back to regex compression after error: {}", e);
-                    return Ok((
-                        regex_compress(&combined_text),
-                        Usage {
-                            prompt_tokens: 0,
-                            completion_tokens: 0,
-                        },
-                    ));
-                }
-
                 return Err(e).context("Failed to send compression request after retries");
             }
         }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
-
     anyhow::bail!("Compression failed after all retries")
+}
+
+fn is_retryable(status: reqwest::StatusCode) -> bool {
+    status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
+}
+
+/// Parse a 2xx compression reply. A reply without a choice, a body that
+/// does not parse, or a reply cut at the output cap is an error.
+async fn parse_compression(
+    resp: reqwest::Response,
+    model: &str,
+    limit: u32,
+) -> Result<(String, Usage)> {
+    let body = resp
+        .json::<CompletionResponse>()
+        .await
+        .context("Failed to parse completion response")?;
+    let choice = body
+        .choices
+        .into_iter()
+        .next()
+        .context("No completion data in response")?;
+    llm_provider::ensure_not_truncated(choice.finish_reason.as_deref(), model, limit)?;
+    let summary = choice.message.content;
+    let usage = body.usage.unwrap_or(Usage {
+        prompt_tokens: 0,
+        completion_tokens: 0,
+    });
+    debug!(
+        "Successfully compressed to {} chars (tokens: {}+{})",
+        summary.len(),
+        usage.prompt_tokens,
+        usage.completion_tokens
+    );
+    Ok((summary, usage))
 }
 
 const REFLECT_PROMPT: &str = "You are a memory quality auditor. Review these consolidated memory chunks and produce a JSON response with:
@@ -870,6 +862,10 @@ fn regex_compress(text: &str) -> String {
 
     format!("{}. ... {}", first_three, last_one)
 }
+
+#[cfg(test)]
+#[path = "llm_compress_tests.rs"]
+mod compress_tests;
 
 #[cfg(test)]
 mod tests {

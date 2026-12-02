@@ -140,11 +140,23 @@ async fn response_envelope(
         .authorize(client.post(endpoint))
         .timeout(timeout)
         .json(&body);
-    let mut response = provider
+    let mut response = match provider
         .send_chat(request, "semantic_context", &model)
         .await
-        .ok()?;
+    {
+        Ok(response) => response,
+        Err(e) => {
+            tracing::warn!("Evidence selector call failed: {e:#}");
+            return None;
+        }
+    };
     let success = response.status().is_success();
+    if !success {
+        tracing::warn!(
+            "Evidence selector call failed: status {}",
+            response.status()
+        );
+    }
     if response.content_length().is_some_and(|size| size > 65536) {
         return None;
     }

@@ -1032,10 +1032,13 @@ async fn tool_profile(
             };
             Ok(ToolResult::text(text))
         }
-        Err(e) => Ok(ToolResult::error(format!(
-            "Profile generation failed: {}",
-            e
-        ))),
+        Err(e) => {
+            tracing::warn!("memory_profile: profile generation failed: {e:#}");
+            Ok(ToolResult::error(format!(
+                "Profile generation failed: {}",
+                e
+            )))
+        }
     }
 }
 

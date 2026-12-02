@@ -203,7 +203,7 @@ async fn drain_queue(
 
 async fn flush_batch(batch: &mut Vec<ExtractRequest>, tokens: &mut usize, worker: &Worker) {
     if let Err(error) = extract_batch(batch, worker).await {
-        warn!(%error, "Entity extraction batch failed");
+        warn!(error = %format!("{error:#}"), "Entity extraction batch failed");
     }
     worker.pending.fetch_sub(batch.len(), Ordering::AcqRel);
     batch.clear();

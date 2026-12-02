@@ -148,7 +148,7 @@ pub async fn classify_content(
             source: ClassifierSource::Llm,
         }),
         Err(e) => {
-            warn!("content_type LLM classify failed: {e}");
+            warn!("content_type LLM classify failed: {e:#}");
             None // error → no entry (do NOT guess)
         }
     }

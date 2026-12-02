@@ -55,6 +55,10 @@ pub async fn decompose(client: &reqwest::Client, config: &LlmConfig, query: &str
         .await;
 
     match resp {
+        Ok(r) if !r.status().is_success() => {
+            warn!("Multi-query decomposition failed: status {}", r.status());
+            vec![query.to_string()]
+        }
         Ok(r) => {
             let text = r.text().await.unwrap_or_default();
             let parsed: serde_json::Value = match serde_json::from_str(&text) {
@@ -111,6 +115,37 @@ mod tests {
         let json = r#"{"queries": ["Acme SAR", "organizacja branżowa"]}"#;
         let dr: DecomposeResponse = serde_json::from_str(json).expect("parse test decompose JSON");
         assert_eq!(dr.queries.len(), 2);
+    }
+
+    /// A non-2xx reply keeps only the original query, even when its body
+    /// looks like a completion. Before step 4 such a body was decomposed.
+    #[tokio::test]
+    async fn non_success_status_keeps_the_original_query() {
+        let content = r#"{\"queries\": [\"a\", \"b\"]}"#;
+        let body = format!(
+            r#"{{"choices":[{{"finish_reason":"stop","message":{{"content":"{content}"}}}}]}}"#
+        );
+        let (base_url, server) =
+            crate::test_http::serve_once("500 Internal Server Error", &body, None).await;
+        let mut cfg = LlmConfig::default();
+        cfg.provider = "mock".to_string();
+        cfg.providers.insert(
+            "mock".to_string(),
+            crate::llm_provider::LlmProviderConfig {
+                base_url,
+                api_key_env: None,
+                chat: Default::default(),
+            },
+        );
+        let query = "where did the team move the office";
+        let queries = tokio::time::timeout(
+            crate::test_http::DEADLINE,
+            decompose(&reqwest::Client::new(), &cfg, query),
+        )
+        .await
+        .expect("decompose did not finish in time");
+        crate::test_http::finish(server).await;
+        assert_eq!(queries, vec![query.to_string()]);
     }
 
     #[test]
