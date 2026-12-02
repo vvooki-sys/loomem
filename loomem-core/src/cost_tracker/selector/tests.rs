@@ -66,6 +66,7 @@ fn unknown_invalid_usage_and_unsupported_models_preserve_reservations() {
         tracker: &tracker,
         stream_id: None,
     };
+    assert!(accounting.reserve("unpriced").is_err());
     let reservation = accounting.reserve("gpt-4.1").unwrap();
     let before = tracker.daily_summary();
     assert!(reservation.reconcile(&json!({"service_tier":"default","model":"gpt-4.1","usage":{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1}})).is_err());
@@ -74,19 +75,53 @@ fn unknown_invalid_usage_and_unsupported_models_preserve_reservations() {
     assert_eq!(tracker.daily_summary().selector_unknown_usage_calls, 1);
 }
 
+fn provider(name: &str, base_url: &str) -> ResolvedProvider {
+    ResolvedProvider {
+        name: name.into(),
+        base_url: base_url.into(),
+        api_key: None,
+        chat: Default::default(),
+    }
+}
+
 #[test]
-fn unpriced_model_costs_zero_and_writes_no_accounting() {
+fn unpriced_model_is_free_off_openai_and_fails_closed_on_openai() {
     // The cap admits no priced reservation, but a free model needs none.
     let (_temp, tracker) = tracker(0.000_001);
     let accounting = SelectorAccounting {
         tracker: &tracker,
         stream_id: Some("streamA"),
     };
-    assert!(accounting.reserve("gpt-4.1").is_err());
+    let ollama = provider("ollama", "http://localhost:11434/v1");
+    assert!(accounting.reserve_for_provider("gpt-4.1", &ollama).is_err());
     for model in ["qwen2.5:3b", "unpriced"] {
-        let reservation = accounting.reserve(model).unwrap();
+        let reservation = accounting.reserve_for_provider(model, &ollama).unwrap();
         // No usage, no service_tier, other model name: nothing to settle.
         assert!(reservation.reconcile(&json!({"model": "other"})).is_ok());
+    }
+    // A host that only contains "openai.com" is not OpenAI.
+    for other in [
+        provider("router", "https://openai.com.router.example/v1"),
+        provider("router", "https://notopenai.com/v1"),
+    ] {
+        assert!(accounting.reserve_for_provider("unpriced", &other).is_ok());
+    }
+    // OpenAI bills an unpriced model at an unknown rate: fail closed, also
+    // for a provider with another name that points at the OpenAI API.
+    for openai in [
+        provider("openai", "https://api.openai.com/v1"),
+        provider("openai", "https://proxy.example/v1"),
+        provider("direct", "https://api.openai.com/v1"),
+        // Equivalent spellings that `check_base_url` accepts.
+        provider("direct", "https://api.openai.com:443/v1"),
+        provider("direct", "https://API.OpenAI.com/v1"),
+        provider("direct", "https://api.openai.com."),
+        // OpenAI data-residency endpoint.
+        provider("direct", "https://eu.api.openai.com/v1"),
+    ] {
+        assert!(accounting
+            .reserve_for_provider("gpt-5-mini", &openai)
+            .is_err());
     }
     let summary = tracker.daily_summary();
     assert_eq!(summary.total_usd, 0.0);

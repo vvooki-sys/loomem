@@ -224,6 +224,26 @@ the move off the yanked `sha2` 0.11.2.
   `config.toml` next to their defaults.
 - README and both landing pages show 0.6.0 in the `/health` example.
 
+### Fixed
+
+- The semantic evidence selector fails closed again for an unpriced model on
+  OpenAI (the built-in `openai` provider, or any provider whose `base_url`
+  host is `api.openai.com` or a subdomain of it, in any letter case and with
+  or without `:443`), for example `gpt-5-mini`. In 0.5.5 such a model ran
+  without a selector budget reservation, but OpenAI bills it at a rate the
+  price table does not know. An unpriced model on another provider, for
+  example local Ollama, still runs for $0 without a reservation. A paid
+  gateway other than OpenAI (for example OpenRouter) with a model outside the
+  price table also runs without a selector reservation, like all other LLM
+  calls for an unknown model. The selector logs "Unknown model for cost
+  tracking" once per model, both when it skips the model and when it calls
+  it for $0.
+
+### Docs
+
+- `docs/agent-conventions.md` records the per-feature `model` inheritance as
+  the one exception to the "all settings required" rule for `config.toml`.
+
 ## [0.5.5] - 2026-11-22
 
 Everything on `main` since v0.5.4: every LLM chat call goes through the active

@@ -117,6 +117,12 @@ Skip B/C for docs-only and internal cycles (test refactors, clippy batches, beha
 
 ---
 
+## `config.toml` — required keys and the model-inheritance exception
+
+`CLAUDE.md` says `config.toml` is "all settings required, no hardcoded defaults": a new parameter goes into both `config.toml` and the loader. There is **one deliberate exception**: the per-feature `model` keys (`[knowledge_extraction]`, `[entity_extraction]`, `[memory_generator]`, `[contradiction]`, `[profile]`, `[manifest]`, `[dream]`, `[content_type]`) are optional. A missing or empty value inherits `[llm] compression_model` (`Config::inherit_feature_models` in `loomem-core/src/config/feature_models.rs`, called from `Config::load`), so the shipped `config.toml` leaves them commented out. The value comes from another required key, not from a hardcoded default. A new per-feature model key joins the list in `inherit_feature_models`. Do not extend the exception to other kinds of keys without owner confirmation.
+
+---
+
 ## Architecture decisions
 
 Loomem has no formal ADR directory yet. Look for decision context in this order: `CHANGELOG.md` → `docs/architecture.md` and `docs/architecture/` → git history (`git log -p <file>`). Rule: if a decision you don't understand is documented, don't override it without owner confirmation — say so explicitly ("this reverts loomem/005, the file-layer removal — continue?"). For significant new decisions (storage, search pipeline, data format, product scope), propose a short rationale entry in `CHANGELOG.md` or `docs/architecture.md`.
