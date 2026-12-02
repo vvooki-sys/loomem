@@ -125,7 +125,7 @@ pub async fn extract_entities_llm(
                 let status = resp.status();
 
                 if (status == 429 || status.is_server_error()) && attempt < 2 {
-                    warn!("LLM NER API error (status {}), retrying...", status);
+                    debug!("LLM NER API error (status {}), retrying...", status);
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     continue;
                 }
@@ -187,11 +187,12 @@ pub async fn extract_entities_llm(
                 }
             }
             Err(e) => {
-                warn!("LLM NER request failed (attempt {}): {}", attempt, e);
+                debug!("LLM NER request failed (attempt {}): {}", attempt, e);
                 if attempt < 2 {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     continue;
                 }
+                // The caller writes the one WARN with the full chain ({:#}).
                 return Err(e).context("LLM NER request failed after retries");
             }
         }

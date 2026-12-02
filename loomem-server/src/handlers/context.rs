@@ -124,7 +124,7 @@ pub async fn context_pack_handler(
                         }
                     }
                     Err(e) => {
-                        tracing::warn!("Profile generation failed for context-pack: {}", e);
+                        tracing::warn!("Profile generation failed for context-pack: {:#}", e);
                     }
                 }
             }

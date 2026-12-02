@@ -758,7 +758,7 @@ pub async fn detect_contradiction(
             _ => Ok(ContradictionResult::None),
         },
         Err(e) => {
-            warn!("Contradiction classification failed: {}", e);
+            warn!("Contradiction classification failed: {:#}", e);
             Ok(ContradictionResult::None) // safe fallback
         }
     }

@@ -20,6 +20,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scope open logs the encryption startup line. A scope the current key cannot
   decode is refused at `open_scope`, which the new tests pin down.
 
+### Changed
+
+- A failed LLM chat call writes one WARN line, not two or more. The
+  provider-level `LLM chat failed: …` line (transport error or non-2xx
+  status) is now DEBUG, like the `LLM chat: …` line, and keeps provider,
+  model, site and latency. The call site writes the WARN. Retry attempts of
+  `llm.compress` and `llm_ner` log at DEBUG; their final failure logs one
+  WARN. A non-2xx reply to `multi_query` now logs its own WARN and keeps
+  the original query. The reprocess contradiction check and MCP
+  `memory_profile` now log their own WARN, and so does the semantic
+  evidence selector (`semantic_context`) for a transport error or a non-2xx
+  status. Call-site WARN lines show the full error chain. Log filters that
+  match `LLM chat failed` at WARN no longer see these lines.
+
+### Fixed
+
+- With `[llm] fallback_to_regex = true` (the shipped default),
+  consolidation now uses regex compression for every failed compression
+  call, as documented: also for a non-retryable 4xx (for example a 404 for
+  a model the provider does not know), which failed before without the
+  fallback, and for a 2xx reply that does not parse, has no choice or is
+  cut at the output cap. Such chunks were counted as consolidation errors
+  and failed again on every run. Every final failure is now counted in
+  `llm_failures_recent`. With `fallback_to_regex = false` the error goes to
+  consolidation as before, with one WARN line.
+
 ## [0.6.0] - 2026-12-01
 
 Everything on `main` since v0.5.5. The minor bump is for the shipped
