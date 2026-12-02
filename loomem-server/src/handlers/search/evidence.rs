@@ -71,7 +71,11 @@ pub(super) fn finish(
         ctx,
         state,
     );
-    let (results, mut metrics) = super::event_date::finish(lane, metrics, ctx, state);
+    let (mut results, mut metrics) = super::event_date::finish(lane, metrics, ctx, state);
+    // Stage 1: the supplemental operation lane can re-introduce candidates after
+    // the top-k cut; re-apply the hard storage-date filter here so it cannot slip
+    // one past the record-date range (mirrors `event_date::finish`).
+    super::stored_filter::retain_final(&mut results, ctx, state);
     reconcile(&mut metrics.evidence, &results, ctx, state);
     // The temporary lane snapshot is internal. Preserve the v1 four-stage
     // contract and replace its provisional response only after every final pass.

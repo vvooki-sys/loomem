@@ -28,6 +28,11 @@ pub(super) fn cache_key(
     let mut identity = json!({
         "query": payload.query,
         "dates": dates,
+        // Hard storage-date cut (Stage 1): orthogonal to the event-date `dates`
+        // above, so it must key the cache or a time_filter'd request could reuse
+        // an unfiltered entry.
+        "stored_from": payload.stored_from,
+        "stored_to": payload.stored_to,
         "valid_at": payload.valid_at,
         "include_superseded": payload.include_superseded,
         "fact_type": payload.fact_type,

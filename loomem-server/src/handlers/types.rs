@@ -80,6 +80,13 @@ pub struct SearchRequest {
     pub entity: Option<String>,
     pub date_from: Option<String>,
     pub date_to: Option<String>,
+    /// Hard storage-date bounds (Stage 1, 2026-12-03). Independent of the
+    /// event-date axis above: keep only chunks whose record timestamp
+    /// (`Chunk::timestamp`) is on/after `stored_from` and on/before `stored_to`
+    /// (`YYYY-MM-DD`). Applied as a true cut before top-k. The MCP `time_filter`
+    /// argument maps to `stored_from`. See `handlers::search::stored_filter`.
+    pub stored_from: Option<String>,
+    pub stored_to: Option<String>,
     pub valid_at: Option<u64>,
     #[serde(default)]
     pub dry_run: bool,

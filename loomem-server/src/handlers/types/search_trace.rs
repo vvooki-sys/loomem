@@ -237,6 +237,9 @@ pub struct Rejection {
 pub enum RejectionReason {
     SoftDeleted,
     EventDateOutOfRange,
+    /// Dropped because the chunk's storage/record date is outside the request's
+    /// hard `time_filter` / `stored_from`..`stored_to` range (Stage 1).
+    StoredDateOutOfRange,
     BitemporalOutOfRange,
     Superseded,
     ExtractionMetaMissing,
