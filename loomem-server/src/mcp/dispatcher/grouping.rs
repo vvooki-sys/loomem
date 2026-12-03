@@ -54,9 +54,10 @@ pub(super) fn render_for(
     hits: &[SearchResult],
     preds: &HashMap<String, Predecessor>,
     is_aggregation: bool,
+    stored_axis: bool,
 ) -> String {
     let mode = effective_mode(state.config.mcp.search_group_by, is_aggregation);
-    render_grouped(&state.store, hits, preds, mode)
+    render_grouped(&state.store, hits, preds, mode, stored_axis)
 }
 
 /// Render every hit like `render_lines`, with a `## <key>` header before each
@@ -67,33 +68,42 @@ pub(super) fn render_grouped(
     hits: &[SearchResult],
     preds: &HashMap<String, Predecessor>,
     mode: SearchGroupBy,
+    stored_axis: bool,
 ) -> String {
     if mode == SearchGroupBy::None {
-        return render_lines(store, hits, preds);
+        return render_lines(store, hits, preds, stored_axis);
     }
     let mut text = String::new();
     let mut previous: Option<String> = None;
     for (i, r) in hits.iter().enumerate() {
-        let key = hit_key(store, r, mode);
+        let key = hit_key(store, r, mode, stored_axis);
         if let Some(k) = key.as_deref().filter(|k| previous.as_deref() != Some(*k)) {
             text.push_str(&format!("## {}\n", header_label(k)));
         }
         previous = key;
-        text.push_str(&render_line(store, i, r, preds.get(&r.id)));
+        text.push_str(&render_line(store, i, r, preds.get(&r.id), stored_axis));
     }
     text
 }
 
 /// Group key of one hit, from its chunk and the same date tag its result line
-/// shows (`ingest_date::date_prefix` over chunk and result timestamp).
-fn hit_key(store: &RocksDbStore, r: &SearchResult, mode: SearchGroupBy) -> Option<String> {
+/// shows (`ingest_date::search_date_prefix` over chunk and result timestamp,
+/// on the same axis — so a `Day` header matches the dates on its hits even when
+/// a storage-date filter switches the line to the record axis).
+fn hit_key(
+    store: &RocksDbStore,
+    r: &SearchResult,
+    mode: SearchGroupBy,
+    stored_axis: bool,
+) -> Option<String> {
     let chunk = store.get_chunk(&r.id).ok().flatten();
     let timestamp = r
         .metadata
         .as_ref()
         .and_then(|meta| meta.get("timestamp"))
         .and_then(Value::as_i64);
-    let ts = crate::handlers::ingest_date::date_prefix(chunk.as_ref(), timestamp);
+    let ts =
+        crate::handlers::ingest_date::search_date_prefix(chunk.as_ref(), timestamp, stored_axis);
     group_key(mode, chunk.as_ref(), &ts)
 }
 

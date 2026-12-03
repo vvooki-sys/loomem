@@ -208,12 +208,12 @@ fn render_line_appends_the_predecessor_after_the_id() {
     let (_, state) = crate::tests::make_test_app();
     let p = pred("was ten");
     assert_eq!(
-        render_line(&state.store, 0, &ghost("g1", "is twelve"), Some(&p)),
+        render_line(&state.store, 0, &ghost("g1", "is twelve"), Some(&p), false),
         "1. [2024-01-01] [trust:?] is twelve (score: 0.50) (id: g1)\n   \
          ↳ previously [2023-12-01]: was ten\n"
     );
     assert_eq!(
-        render_line(&state.store, 0, &ghost("g1", "is twelve"), None),
+        render_line(&state.store, 0, &ghost("g1", "is twelve"), None, false),
         "1. [2024-01-01] [trust:?] is twelve (score: 0.50) (id: g1)\n"
     );
 }

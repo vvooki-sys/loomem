@@ -117,18 +117,67 @@ fn hit(id: &str, timestamp: Option<i64>, content_type: Option<&str>) -> SearchRe
 fn render_line_marks_a_missing_chunk_with_the_trust_sentinel() {
     let (_, state) = crate::tests::make_test_app();
     assert_eq!(
-        render_line(&state.store, 0, &hit("g1", Some(RECORDED), None), None),
+        render_line(
+            &state.store,
+            0,
+            &hit("g1", Some(RECORDED), None),
+            None,
+            false
+        ),
         "1. [2024-01-01] [trust:?] ghost g1 (score: 0.50) (id: g1)\n"
     );
     assert_eq!(
-        render_line(&state.store, 4, &hit("g2", None, Some("case_study")), None),
+        render_line(
+            &state.store,
+            4,
+            &hit("g2", None, Some("case_study")),
+            None,
+            false
+        ),
         "5. [] [case_study] [trust:?] ghost g2 (score: 0.50) (id: g2)\n"
     );
     let both = [hit("g1", Some(RECORDED), None), hit("g2", None, None)];
     assert_eq!(
-        render_lines(&state.store, &both, &HashMap::new()),
+        render_lines(&state.store, &both, &HashMap::new(), false),
         "1. [2024-01-01] [trust:?] ghost g1 (score: 0.50) (id: g1)\n\
          2. [] [trust:?] ghost g2 (score: 0.50) (id: g2)\n"
     );
-    assert_eq!(render_lines(&state.store, &[], &HashMap::new()), "");
+    assert_eq!(render_lines(&state.store, &[], &HashMap::new(), false), "");
+}
+
+/// A legacy chunk carrying an event date that differs from its record date
+/// (stored at `RECORDED` = 2024-01-01).
+fn dated_chunk(id: &str, event_date: &str) -> Chunk {
+    let mut c = chunk(id, &format!("ghost {id}"));
+    let fact = loomem_core::memory_extractor::ExtractedFact {
+        content: c.content.clone(),
+        fact_type: "event".into(),
+        subject: None,
+        event_date: Some(event_date.to_string()),
+        event_date_context: None,
+        confidence: 0.9,
+        attributed_to: None,
+    };
+    c.extraction_meta = Some(fact.to_extraction_meta(None, STREAM));
+    c
+}
+
+/// Stage 2: with a storage-date filter active (`stored_axis` true, set from
+/// `time_filter`), the `[date]` label is the record date Stage 1 cut on, not
+/// the event date; without it the label is the event date exactly as before.
+#[tokio::test]
+async fn stored_axis_switches_the_date_label_to_the_record_date() {
+    let (_, state) = crate::tests::make_test_app();
+    persist(&state, dated_chunk("dated", "2020-02-03")).await;
+    let hit = hit("dated", Some(RECORDED), None);
+    assert_eq!(
+        render_line(&state.store, 0, &hit, None, false),
+        "1. [2020-02-03] [trust:a1 ×1.00] ghost dated (score: 0.50) (id: dated)\n",
+        "event axis (no time_filter) keeps the event date"
+    );
+    assert_eq!(
+        render_line(&state.store, 0, &hit, None, true),
+        "1. [2024-01-01] [trust:a1 ×1.00] ghost dated (score: 0.50) (id: dated)\n",
+        "storage axis (time_filter) shows the record date, never the event date"
+    );
 }
