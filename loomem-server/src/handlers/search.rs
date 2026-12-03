@@ -30,6 +30,7 @@ mod prefix_dedup;
 mod rejections;
 mod request_scope;
 mod rerank;
+mod stored_filter;
 mod telemetry;
 use request_scope::validated_search_streams;
 
@@ -253,6 +254,9 @@ struct QueryContext {
     expanded_query_stemmed: String,
     complexity: QueryComplexity,
     date_filter: Option<DateFilter>,
+    /// Hard storage-date cut (Stage 1), independent of `date_filter` (event
+    /// date). `None` leaves every lane byte-identical. See `stored_filter`.
+    stored_filter: Option<stored_filter::StoredRange>,
     stream_list: Option<Vec<String>>,
     cache_key: Option<u64>,
     limit: usize,
@@ -491,6 +495,10 @@ fn prepare_query_context(
     let prepared_date = operation::resolve_date(payload, &operation);
     let query_without_date = prepared_date.query.clone();
     let date_filter = prepared_date.filter.clone();
+    // Hard storage-date cut (Stage 1), resolved independently of the event-date
+    // axis above. A 400 here (explicit inverted range / unparseable bound) aborts
+    // the request before any retrieval, mirroring the event-date strict guard.
+    let stored_filter = stored_filter::resolve(payload)?;
 
     tracing::debug!(
         has_date_filter = date_filter.is_some(),
@@ -542,6 +550,7 @@ fn prepare_query_context(
         expanded_query_stemmed,
         complexity,
         date_filter,
+        stored_filter,
         stream_list,
         cache_key,
         // Real `top_k`. Cycle/258 (Option A) pushes the source_agent filter into
@@ -1828,6 +1837,10 @@ async fn vector_retrieve(
     // two vector pre-filters use it via `retain_by_agent_set` (HashSet lookup,
     // replacing #257's per-embedding `get_chunk`).
     let (agent_set, bm25_results) = event_date::inputs(state, payload, ctx, bm25_results).await;
+    // Stage 1: apply the hard storage-date filter to the lexical inputs too
+    // (mirrors the event-date axis), so out-of-range hits do not consume fusion
+    // candidate slots ahead of in-range ones.
+    let bm25_results = stored_filter::inputs(bm25_results, ctx, state);
 
     let hybrid_results = candidates::retrieve_primary(
         state,
@@ -1857,7 +1870,11 @@ async fn vector_retrieve(
         }
 
         // Get embeddings once (shared across sub-queries)
-        let all_embs = event_date::multi_query_embeddings(state, ctx, agent_set.as_ref());
+        let all_embs = stored_filter::embeddings(
+            event_date::multi_query_embeddings(state, ctx, agent_set.as_ref()),
+            ctx,
+            state,
+        );
         let vector_stream_filter: Option<Vec<String>> = ctx.stream_list.clone();
         let filtered_embs: Vec<_> = if let Some(ref streams) = vector_stream_filter {
             all_embs
@@ -2306,6 +2323,11 @@ fn filter_candidates(
     let mut log = rejections::RejectionLog::new(payload.trace);
     let stage = rejections::STAGE_FILTERS;
     event_date::apply(&mut hybrid_results, ctx, payload, state, &mut log);
+    // Hard storage-date cut (Stage 1): a true AND over the merged pool, before
+    // the top-k truncation below (over-fetch → filter → truncate), so a query
+    // whose in-range matches exceed `top_k` is never starved. No-op when the
+    // request carries no `time_filter` / `stored_from`..`stored_to`.
+    stored_filter::apply(&mut hybrid_results, ctx, state, &mut log, stage);
 
     // Filter by extraction_meta fields (fact_type, subject, min_confidence)
     if payload.fact_type.is_some() || payload.subject.is_some() || payload.min_confidence.is_some()
@@ -3129,6 +3151,8 @@ mod tests {
                 entity: None,
                 date_from: None,
                 date_to: None,
+                stored_from: None,
+                stored_to: None,
                 valid_at: None,
                 dry_run: false,
                 filters: None,
@@ -3468,6 +3492,8 @@ mod tests {
                 entity: None,
                 date_from: None,
                 date_to: None,
+                stored_from: None,
+                stored_to: None,
                 valid_at: None,
                 dry_run: false,
                 filters: None,
@@ -3591,6 +3617,8 @@ mod tests {
                 entity: None,
                 date_from: None,
                 date_to: None,
+                stored_from: None,
+                stored_to: None,
                 valid_at: None,
                 dry_run: false,
                 filters: None,
@@ -4046,6 +4074,8 @@ mod agent_filter_tests {
             entity: None,
             date_from: None,
             date_to: None,
+            stored_from: None,
+            stored_to: None,
             valid_at: None,
             dry_run: false,
             filters: None,
@@ -4557,6 +4587,8 @@ mod stream_scoping_e2e_tests {
             entity: None,
             date_from: None,
             date_to: None,
+            stored_from: None,
+            stored_to: None,
             valid_at: None,
             dry_run: false,
             filters: None,
@@ -4604,6 +4636,102 @@ mod stream_scoping_e2e_tests {
         assert!(
             ids.contains(&"a1".to_string()),
             "streamA twin must be present"
+        );
+    }
+
+    // ── Stage 1: hard storage-date `time_filter` (stored_from/stored_to) ──
+    //
+    // `seed_at` chunks are plain memories (no ingest fact/fragment shape,
+    // `extraction_meta: None`), so the authoritative *event*-date filter never
+    // constrains them — the only axis cutting them here is the storage filter.
+    // That is exactly the point: admission is by record date, independent of
+    // event date. Timestamps below straddle 2024: 2022-06-01, 2024-06-01,
+    // 2025-06-01 as raw unix seconds.
+    const TS_2022_06: u64 = 1_654_041_600;
+    const TS_2024_06: u64 = 1_717_200_000;
+    const TS_2025_06: u64 = 1_748_736_000;
+
+    #[tokio::test]
+    async fn stored_filter_drops_memories_recorded_before_the_lower_bound() {
+        let (_app, state) = crate::tests::make_test_app();
+        seed_at(&state, "old", "streamA", "budget notes", TS_2022_06).await;
+        seed_at(&state, "new", "streamA", "budget notes", TS_2024_06).await;
+
+        let mut payload = base_req();
+        payload.streams = Some(vec!["streamA".into()]);
+        payload.stored_from = Some("2024-01-01".into());
+
+        let ids = run(&state, payload).await;
+        assert!(
+            ids.contains(&"new".to_string()),
+            "in-range memory must survive the storage filter, got {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"old".to_string()),
+            "a memory recorded before stored_from must be cut even though it \
+             matches the query, got {ids:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn stored_filter_upper_bound_cuts_memories_recorded_after_it() {
+        let (_app, state) = crate::tests::make_test_app();
+        seed_at(&state, "in", "streamA", "budget notes", TS_2024_06).await;
+        seed_at(&state, "after", "streamA", "budget notes", TS_2025_06).await;
+
+        let mut payload = base_req();
+        payload.streams = Some(vec!["streamA".into()]);
+        payload.stored_from = Some("2024-01-01".into());
+        payload.stored_to = Some("2024-12-31".into());
+
+        let ids = run(&state, payload).await;
+        assert!(
+            ids.contains(&"in".to_string()),
+            "in-range kept, got {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"after".to_string()),
+            "a memory recorded after stored_to must be cut, got {ids:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn stored_filter_from_the_future_returns_nothing() {
+        let (_app, state) = crate::tests::make_test_app();
+        seed_at(&state, "past", "streamA", "budget notes", TS_2024_06).await;
+
+        let mut payload = base_req();
+        payload.streams = Some(vec!["streamA".into()]);
+        payload.stored_from = Some("2999-01-01".into());
+
+        let ids = run(&state, payload).await;
+        assert!(
+            ids.is_empty(),
+            "nothing was stored after a future date — honest empty, not the \
+             old degenerate semantic-only lane, got {ids:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn stored_filter_explicit_inverted_range_is_bad_request() {
+        let (_app, state) = crate::tests::make_test_app();
+        seed_at(&state, "x", "streamA", "budget notes", TS_2024_06).await;
+
+        let mut payload = base_req();
+        payload.streams = Some(vec!["streamA".into()]);
+        payload.stored_from = Some("2024-12-31".into());
+        payload.stored_to = Some("2024-01-01".into());
+
+        let err = search_handler(
+            axum::extract::State(state.clone()),
+            axum::Extension(admin_auth()),
+            axum::Json(payload),
+        )
+        .await
+        .expect_err("inverted stored range must 400");
+        assert!(
+            matches!(err, crate::handlers::AppError::BadRequest(_)),
+            "inverted explicit range must be a 400, got {err:?}"
         );
     }
 

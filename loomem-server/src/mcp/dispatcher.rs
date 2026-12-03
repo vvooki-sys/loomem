@@ -858,8 +858,13 @@ async fn tool_search(
         stream: Some(stream_id.to_string()),
         streams: None,
         entity: None,
-        date_from: args.time_filter,
+        date_from: None,
         date_to: None,
+        // Stage 1 (2026-12-03): `time_filter` is a HARD lower bound on the
+        // storage/record date, not the event-date lane it used to feed via
+        // `date_from`. Event-date travel is `valid_at` / dates in the query.
+        stored_from: args.time_filter,
+        stored_to: None,
         valid_at: args.valid_at,
         dry_run: true,
         filters: None,
