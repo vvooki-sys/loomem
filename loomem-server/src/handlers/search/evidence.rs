@@ -74,9 +74,11 @@ pub(super) fn finish(
     let (mut results, mut metrics) = super::event_date::finish(lane, metrics, ctx, state);
     // Stage 1: the supplemental operation lane can re-introduce candidates after
     // the top-k cut; re-apply the hard storage-date filter here so it cannot slip
-    // one past the record-date range (mirrors `event_date::finish`).
-    super::stored_filter::retain_final(&mut results, ctx, state);
-    reconcile(&mut metrics.evidence, &results, ctx, state);
+    // one past the record-date range (mirrors `event_date::finish`). Its dropped
+    // ids let `reconcile` attribute those losses to the storage filter, not the
+    // event-date filter.
+    let stored_dropped = super::stored_filter::retain_final(&mut results, ctx, state);
+    reconcile(&mut metrics.evidence, &results, &stored_dropped, ctx, state);
     // The temporary lane snapshot is internal. Preserve the v1 four-stage
     // contract and replace its provisional response only after every final pass.
     if let Some(trace) = metrics.evidence.as_mut() {
@@ -127,6 +129,7 @@ const STAGE_AFTER_RERANK: &str = "after_rerank";
 fn reconcile(
     trace: &mut Option<EvidenceTrace>,
     results: &[HybridSearchResult],
+    stored_dropped: &[String],
     ctx: &QueryContext,
     state: &Arc<AppState>,
 ) {
@@ -165,15 +168,20 @@ fn reconcile(
         .collect();
     trace
         .rejections
-        .extend(
-            rejected
-                .into_iter()
-                .map(|chunk_id| crate::handlers::types::Rejection {
-                    chunk_id,
-                    stage: "response",
-                    reason: RejectionReason::EventDateOutOfRange,
-                }),
-        );
+        .extend(rejected.into_iter().map(|chunk_id| {
+            // A candidate the storage filter dropped must name that filter; the rest
+            // of the final losses are the authoritative event-date pass.
+            let reason = if stored_dropped.contains(&chunk_id) {
+                RejectionReason::StoredDateOutOfRange
+            } else {
+                RejectionReason::EventDateOutOfRange
+            };
+            crate::handlers::types::Rejection {
+                chunk_id,
+                stage: "response",
+                reason,
+            }
+        }));
 }
 
 fn record_stage_loss(

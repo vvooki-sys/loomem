@@ -1837,6 +1837,10 @@ async fn vector_retrieve(
     // two vector pre-filters use it via `retain_by_agent_set` (HashSet lookup,
     // replacing #257's per-embedding `get_chunk`).
     let (agent_set, bm25_results) = event_date::inputs(state, payload, ctx, bm25_results).await;
+    // Stage 1: apply the hard storage-date filter to the lexical inputs too
+    // (mirrors the event-date axis), so out-of-range hits do not consume fusion
+    // candidate slots ahead of in-range ones.
+    let bm25_results = stored_filter::inputs(bm25_results, ctx, state);
 
     let hybrid_results = candidates::retrieve_primary(
         state,
@@ -1866,7 +1870,11 @@ async fn vector_retrieve(
         }
 
         // Get embeddings once (shared across sub-queries)
-        let all_embs = event_date::multi_query_embeddings(state, ctx, agent_set.as_ref());
+        let all_embs = stored_filter::embeddings(
+            event_date::multi_query_embeddings(state, ctx, agent_set.as_ref()),
+            ctx,
+            state,
+        );
         let vector_stream_filter: Option<Vec<String>> = ctx.stream_list.clone();
         let filtered_embs: Vec<_> = if let Some(ref streams) = vector_stream_filter {
             all_embs

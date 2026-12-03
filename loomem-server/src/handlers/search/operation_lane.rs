@@ -373,6 +373,9 @@ fn eligible(chunk: &Chunk, request: &LaneRequest<'_>, spec: &E2LaneSpec) -> bool
         && bitemporal_matches(chunk, request.payload)
         && extraction_matches(chunk, request.payload)
         && event_date_matches(chunk, spec.inclusive_range)
+        // Stage 1: the hard storage-date filter gates lane admission too, so an
+        // out-of-range candidate never displaces an in-range primary result.
+        && super::stored_filter::admits_chunk(request.ctx.stored_filter.as_ref(), chunk)
 }
 
 fn live(chunk: &Chunk, payload: &SearchRequest) -> bool {

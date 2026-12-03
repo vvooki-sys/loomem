@@ -124,7 +124,7 @@ fn restored_ids_have_no_terminal_rejection_and_displacements_name_the_lane() {
         &ctx,
         &state,
     );
-    reconcile(&mut trace, &[restored], &ctx, &state);
+    reconcile(&mut trace, &[restored], &[], &ctx, &state);
     let rejections = trace.unwrap().rejections;
     assert_eq!(rejections.len(), 1);
     assert_eq!(rejections[0].chunk_id, "first");
@@ -192,6 +192,118 @@ async fn final_authoritative_date_pass_is_observed_after_lane_finalization() {
     assert_eq!(
         trace.rejections[0].reason,
         RejectionReason::EventDateOutOfRange
+    );
+}
+
+#[test]
+fn final_storage_drop_names_the_storage_axis_not_event_date() {
+    let (_, state) = make_test_app();
+    let payload: SearchRequest = serde_json::from_value(json!({
+        "query":"q", "trace":true, "top_k":10, "stream":"test", "dry_run":true
+    }))
+    .unwrap();
+    let auth = crate::auth::AuthContext::single_stream(
+        "test",
+        loomem_core::storage::UserRole::Admin,
+        crate::auth::KeyScope::Shared,
+        None,
+        true,
+    );
+    let ctx = super::super::prepare_query_context(&state, &auth, &payload).unwrap();
+    let kept = super::tests::seed(&state, "kept", "test");
+    let stored_out = super::tests::seed(&state, "stored-out", "test");
+    // after_operation held both; the final results keep only `kept`, and the
+    // storage filter (not the event-date pass) is what dropped `stored-out`.
+    let (_, mut trace) = filter_with_trace(
+        vec![kept.clone(), stored_out.clone()],
+        &ctx,
+        &payload,
+        &state,
+    );
+    capture(
+        &mut trace,
+        "after_operation",
+        &[kept.clone(), stored_out],
+        &ctx,
+        &state,
+    );
+    reconcile(
+        &mut trace,
+        &[kept],
+        &["stored-out".to_string()],
+        &ctx,
+        &state,
+    );
+    let rejections = trace.unwrap().rejections;
+    let stored_out: Vec<_> = rejections
+        .iter()
+        .filter(|rejection| rejection.chunk_id == "stored-out")
+        .collect();
+    assert_eq!(stored_out.len(), 1, "exactly one terminal reason");
+    assert_eq!(stored_out[0].stage, "response");
+    assert_eq!(
+        stored_out[0].reason,
+        RejectionReason::StoredDateOutOfRange,
+        "a storage-filter drop must not be mislabelled as an event-date drop"
+    );
+}
+
+#[tokio::test]
+async fn real_e2_pipeline_does_not_admit_out_of_range_candidate() {
+    let state = super::super::stream_scoping_e2e_tests::configured_state(true);
+    // Same E2 path as the restore test below, but the lane candidate is stored
+    // outside the requested record-date range. The lane must not admit it, so no
+    // in-range primary is displaced (comment: "Valid results get replaced").
+    let payload: SearchRequest = serde_json::from_value(json!({
+        "query":"Recommend a guitar", "operation_policy":"E2-F", "trace":true,
+        "top_k":21, "stream":"test", "dry_run":true,
+        "stored_from":"2020-01-01", "stored_to":"2024-12-31"
+    }))
+    .unwrap();
+    let auth = crate::auth::AuthContext::single_stream(
+        "test",
+        loomem_core::storage::UserRole::Admin,
+        crate::auth::KeyScope::Shared,
+        None,
+        true,
+    );
+    let ctx = super::super::prepare_query_context(&state, &auth, &payload).unwrap();
+    let query = ctx.operation.e2_lane_spec().unwrap().query.clone();
+    super::super::stream_scoping_e2e_tests::seed_one(&state, "restored", "test", &query, None)
+        .await;
+    // Move the lane candidate's storage date past stored_to (2025-06-01 unix).
+    let mut restored_chunk = state.store.get_chunk("restored").unwrap().unwrap();
+    restored_chunk.timestamp = 1_748_736_000;
+    state.store.store_chunk(&restored_chunk).unwrap();
+    // 21 in-range primaries (seed() stamps 2023-11, inside [2020, 2024]).
+    let candidates: Vec<_> = (0..21)
+        .map(|i| super::tests::seed(&state, &format!("primary-{i:02}"), "test"))
+        .collect();
+    let (outcome, trace) = filter_with_trace(candidates, &ctx, &payload, &state);
+    assert_eq!(outcome.results.len(), 21, "all primaries are in range");
+    let metrics = super::super::telemetry::ResponseMetrics::full(
+        &ctx,
+        &outcome,
+        trace,
+        super::super::operation::OperationMetrics::default(),
+    );
+    let mut primary = outcome.results;
+    primary.truncate(21);
+    let lane = super::super::operation_lane::finalize(primary, 0, &ctx, &payload, &state).await;
+    let (results, _metrics) = finish(lane, metrics, &ctx, &state);
+    let ids: Vec<_> = results.iter().map(|row| row.id.clone()).collect();
+    assert_eq!(
+        ids.len(),
+        21,
+        "no result lost to a displaced-then-dropped swap"
+    );
+    assert!(
+        !ids.contains(&"restored".to_string()),
+        "out-of-range lane candidate must never be admitted, got {ids:?}"
+    );
+    assert!(
+        ids.contains(&"primary-20".to_string()),
+        "the in-range primary that an admission would have displaced is retained"
     );
 }
 

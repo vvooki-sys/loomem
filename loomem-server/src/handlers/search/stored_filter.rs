@@ -11,7 +11,7 @@
 //! when its *storage* date is in range — which is the whole point of choosing
 //! the record axis. For time-travel over when a fact was true/happened, use
 //! `valid_at` or a date in the query text.
-use loomem_core::HybridSearchResult;
+use loomem_core::{HybridSearchResult, SearchResult};
 
 use super::{QueryContext, SearchRequest};
 use crate::handlers::types::RejectionReason;
@@ -74,6 +74,60 @@ fn allows_id(id: &str, range: Option<&StoredRange>, state: &AppState) -> bool {
         .is_some_and(|ts| range.contains(ts))
 }
 
+/// Whether a chunk already in hand was stored inside the range, for callers
+/// that hold the `Chunk` and must not re-read the store (the E2 operation
+/// lane's `eligible` gate). Fail-closed on an over-`i64` timestamp. `None`
+/// range admits everything. Gating lane admission here keeps an out-of-range
+/// candidate from ever displacing an in-range primary result; [`retain_final`]
+/// stays as the terminal safeguard.
+pub(super) fn admits_chunk(
+    range: Option<&StoredRange>,
+    chunk: &loomem_core::storage::Chunk,
+) -> bool {
+    let Some(range) = range else {
+        return true;
+    };
+    i64::try_from(chunk.timestamp)
+        .ok()
+        .is_some_and(|ts| range.contains(ts))
+}
+
+/// Mirror of [`super::event_date::inputs`] on the storage axis: drop lexical
+/// (BM25) hits stored outside the range before the fusion candidate cap, so an
+/// out-of-range hit cannot push an in-range one past the cap. No store reads
+/// (and no allocation) when the request carries no storage filter. The residual
+/// retrieval-depth limit (a hit never fetched by the bounded index scan cannot
+/// be recovered here) is shared with the event-date axis.
+pub(super) fn inputs(
+    bm25: Vec<SearchResult>,
+    ctx: &QueryContext,
+    state: &AppState,
+) -> Vec<SearchResult> {
+    if ctx.stored_filter.is_none() {
+        return bm25;
+    }
+    bm25.into_iter()
+        .filter(|hit| allows_id(&hit.id, ctx.stored_filter.as_ref(), state))
+        .collect()
+}
+
+/// Mirror of [`super::event_date::embeddings`] on the storage axis: drop
+/// embeddings whose chunk was stored outside the range before the vector
+/// multi-query pool is scored. No-op when the request carries no storage filter.
+pub(super) fn embeddings(
+    embeddings: Vec<(String, Vec<f32>)>,
+    ctx: &QueryContext,
+    state: &AppState,
+) -> Vec<(String, Vec<f32>)> {
+    if ctx.stored_filter.is_none() {
+        return embeddings;
+    }
+    embeddings
+        .into_iter()
+        .filter(|(id, _)| allows_id(id, ctx.stored_filter.as_ref(), state))
+        .collect()
+}
+
 /// Apply the hard storage filter to the pre-truncation candidate pool, recording
 /// each drop under `StoredDateOutOfRange` (trace only). No-op (no store reads)
 /// when the request carries no storage filter.
@@ -97,16 +151,26 @@ pub(super) fn apply(
 
 /// Re-apply the hard storage filter after the supplemental operation lane, so a
 /// lane-introduced candidate cannot slip past the record-date cut (mirrors
-/// `event_date::finish`). No-op when the request carries no storage filter.
+/// `event_date::finish`). Returns the ids it drops so the evidence trace can
+/// name the storage filter — not the event-date filter — as the reason. No-op
+/// (empty) when the request carries no storage filter.
 pub(super) fn retain_final(
     results: &mut Vec<HybridSearchResult>,
     ctx: &QueryContext,
     state: &AppState,
-) {
+) -> Vec<String> {
     if ctx.stored_filter.is_none() {
-        return;
+        return Vec::new();
     }
-    results.retain(|result| allows_id(&result.id, ctx.stored_filter.as_ref(), state));
+    let mut dropped = Vec::new();
+    results.retain(|result| {
+        let keep = allows_id(&result.id, ctx.stored_filter.as_ref(), state);
+        if !keep {
+            dropped.push(result.id.clone());
+        }
+        keep
+    });
+    dropped
 }
 
 fn start_of_day(value: &str) -> Result<i64, AppError> {
