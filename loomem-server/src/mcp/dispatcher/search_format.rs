@@ -29,12 +29,19 @@ pub(super) fn predecessors_for(
     stream_id: &str,
     hits: &[SearchResult],
     is_aggregation: bool,
+    stored_axis: bool,
 ) -> HashMap<String, Predecessor> {
     let mcp = &state.config.mcp;
     if !mcp.search_include_predecessor || is_aggregation {
         return HashMap::new();
     }
-    predecessors(&state.store, stream_id, hits, mcp.predecessor_max_chars)
+    predecessors(
+        &state.store,
+        stream_id,
+        hits,
+        mcp.predecessor_max_chars,
+        stored_axis,
+    )
 }
 
 /// For each hit whose chunk supersedes another, load that predecessor in the
@@ -46,6 +53,7 @@ pub(super) fn predecessors(
     stream_id: &str,
     hits: &[SearchResult],
     max_chars: usize,
+    stored_axis: bool,
 ) -> HashMap<String, Predecessor> {
     let hit_ids: HashSet<&str> = hits.iter().map(|r| r.id.as_str()).collect();
     let mut out = HashMap::new();
@@ -68,7 +76,8 @@ pub(super) fn predecessors(
             continue;
         }
         let timestamp = i64::try_from(pred.timestamp).ok();
-        let ts = crate::handlers::ingest_date::date_prefix(Some(&pred), timestamp);
+        let ts =
+            crate::handlers::ingest_date::search_date_prefix(Some(&pred), timestamp, stored_axis);
         let text = cap_chars(&pred.content, max_chars);
         out.insert(r.id.clone(), Predecessor { ts, text });
     }
@@ -99,10 +108,11 @@ pub(super) fn render_lines(
     store: &RocksDbStore,
     hits: &[SearchResult],
     preds: &HashMap<String, Predecessor>,
+    stored_axis: bool,
 ) -> String {
     let mut text = String::new();
     for (i, r) in hits.iter().enumerate() {
-        text.push_str(&render_line(store, i, r, preds.get(&r.id)));
+        text.push_str(&render_line(store, i, r, preds.get(&r.id), stored_axis));
     }
     text
 }
@@ -114,22 +124,32 @@ pub(super) fn render_line(
     index: usize,
     r: &SearchResult,
     predecessor: Option<&Predecessor>,
+    stored_axis: bool,
 ) -> String {
-    let mut line = render_hit_line(store, index, r);
+    let mut line = render_hit_line(store, index, r, stored_axis);
     if let Some(p) = predecessor {
         line.push_str(&format!("   ↳ previously [{}]: {}\n", p.ts, p.text));
     }
     line
 }
 
-fn render_hit_line(store: &RocksDbStore, index: usize, r: &SearchResult) -> String {
+fn render_hit_line(
+    store: &RocksDbStore,
+    index: usize,
+    r: &SearchResult,
+    stored_axis: bool,
+) -> String {
     let chunk_opt = store.get_chunk(&r.id).ok().flatten();
     let timestamp = r
         .metadata
         .as_ref()
         .and_then(|meta| meta.get("timestamp"))
         .and_then(Value::as_i64);
-    let ts = crate::handlers::ingest_date::date_prefix(chunk_opt.as_ref(), timestamp);
+    let ts = crate::handlers::ingest_date::search_date_prefix(
+        chunk_opt.as_ref(),
+        timestamp,
+        stored_axis,
+    );
 
     let supersedes_note = chunk_opt
         .as_ref()

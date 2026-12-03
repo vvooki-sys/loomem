@@ -188,12 +188,12 @@ async fn sessions_differing_past_the_cap_get_separate_headers() {
     }
     let hs = vec![hit("p1", DAY1), hit("p2", DAY1)];
     let preds = HashMap::new();
-    let grouped = render_grouped(&st.store, &hs, &preds, SearchGroupBy::Session);
+    let grouped = render_grouped(&st.store, &hs, &preds, SearchGroupBy::Session, false);
     let shown = format!("## session: {}…\n", "s".repeat(71));
     assert_eq!(headers(&grouped), [shown.clone(), shown]);
     assert_eq!(
         without_headers(&grouped),
-        render_lines(&st.store, &hs, &preds)
+        render_lines(&st.store, &hs, &preds, false)
     );
 }
 
@@ -207,11 +207,11 @@ async fn multiline_session_id_adds_no_extra_header() {
     .await;
     let hs = vec![hit("m", DAY1)];
     let preds = HashMap::new();
-    let grouped = render_grouped(&st.store, &hs, &preds, SearchGroupBy::Session);
+    let grouped = render_grouped(&st.store, &hs, &preds, SearchGroupBy::Session, false);
     assert_eq!(headers(&grouped), ["## session: A ## session: B\n"]);
     assert_eq!(
         without_headers(&grouped),
-        render_lines(&st.store, &hs, &preds)
+        render_lines(&st.store, &hs, &preds, false)
     );
 }
 
@@ -255,8 +255,8 @@ async fn none_is_exactly_render_lines() {
     let hs = hits(&["a1", "a2", "b"]);
     let preds = HashMap::new();
     assert_eq!(
-        render_grouped(&st.store, &hs, &preds, SearchGroupBy::None),
-        render_lines(&st.store, &hs, &preds)
+        render_grouped(&st.store, &hs, &preds, SearchGroupBy::None, false),
+        render_lines(&st.store, &hs, &preds, false)
     );
 }
 
@@ -266,13 +266,13 @@ async fn session_headers_precede_the_first_and_third_hit() {
     seed(&st).await;
     let hs = hits(&["a1", "a2", "b"]);
     let preds = HashMap::new();
-    let flat = render_lines(&st.store, &hs, &preds);
+    let flat = render_lines(&st.store, &hs, &preds, false);
     let lines: Vec<&str> = flat.split_inclusive('\n').collect();
     let expected = format!(
         "## session: A\n{}{}## session: B\n{}",
         lines[0], lines[1], lines[2]
     );
-    let grouped = render_grouped(&st.store, &hs, &preds, SearchGroupBy::Session);
+    let grouped = render_grouped(&st.store, &hs, &preds, SearchGroupBy::Session, false);
     assert_eq!(grouped, expected);
     assert!(lines[2].starts_with("3. "), "{flat}");
 }
@@ -283,14 +283,14 @@ async fn day_headers_follow_the_date_tag() {
     seed(&st).await;
     let hs = hits(&["a1", "a2", "b"]);
     let preds = HashMap::new();
-    let flat = render_lines(&st.store, &hs, &preds);
+    let flat = render_lines(&st.store, &hs, &preds, false);
     let lines: Vec<&str> = flat.split_inclusive('\n').collect();
     let expected = format!(
         "## 2024-01-01\n{}{}## 2024-01-02\n{}",
         lines[0], lines[1], lines[2]
     );
     assert_eq!(
-        render_grouped(&st.store, &hs, &preds, SearchGroupBy::Day),
+        render_grouped(&st.store, &hs, &preds, SearchGroupBy::Day, false),
         expected
     );
 }
@@ -301,14 +301,14 @@ async fn non_contiguous_groups_repeat_their_header_without_reordering() {
     seed(&st).await;
     let hs = hits(&["a1", "b", "a2"]);
     let preds = HashMap::new();
-    let grouped = render_grouped(&st.store, &hs, &preds, SearchGroupBy::Session);
+    let grouped = render_grouped(&st.store, &hs, &preds, SearchGroupBy::Session, false);
     assert_eq!(
         headers(&grouped),
         ["## session: A\n", "## session: B\n", "## session: A\n"]
     );
     assert_eq!(
         without_headers(&grouped),
-        render_lines(&st.store, &hs, &preds)
+        render_lines(&st.store, &hs, &preds, false)
     );
 }
 
@@ -320,8 +320,49 @@ async fn aggregation_mode_renders_no_headers() {
     let preds = HashMap::new();
     let mode = effective_mode(SearchGroupBy::Session, true);
     assert_eq!(
-        render_grouped(&st.store, &hs, &preds, mode),
-        render_lines(&st.store, &hs, &preds)
+        render_grouped(&st.store, &hs, &preds, mode, false),
+        render_lines(&st.store, &hs, &preds, false)
+    );
+}
+
+/// A legacy chunk stored on `ts` but carrying an event date on another day, so
+/// its event-axis and storage-axis day groups differ.
+fn dated_chunk(id: &str, event_date: &str, ts: i64) -> Chunk {
+    let mut c = chunk(id, &format!("groupfixture note {id}"), None, ts);
+    let fact = loomem_core::memory_extractor::ExtractedFact {
+        content: c.content.clone(),
+        fact_type: "event".into(),
+        subject: None,
+        event_date: Some(event_date.to_string()),
+        event_date_context: None,
+        confidence: 0.9,
+        attributed_to: None,
+    };
+    c.extraction_meta = Some(fact.to_extraction_meta(None, STREAM));
+    c
+}
+
+/// Stage 2: the day header follows the same axis as the result line, so with a
+/// storage-date filter active it groups by the record date, not the event date.
+#[tokio::test]
+async fn day_grouping_follows_the_storage_axis_when_filtered() {
+    let st = state(SearchGroupBy::Day);
+    persist(&st, dated_chunk("d1", "2020-01-01", DAY1)).await;
+    persist(&st, dated_chunk("d2", "2021-06-06", DAY1)).await;
+    let hs = vec![hit("d1", DAY1), hit("d2", DAY1)];
+    let preds = HashMap::new();
+
+    // Event axis: two different event days → two headers.
+    let event = render_grouped(&st.store, &hs, &preds, SearchGroupBy::Day, false);
+    assert_eq!(headers(&event), ["## 2020-01-01\n", "## 2021-06-06\n"]);
+
+    // Storage axis: both recorded on 2024-01-01 → a single header, matching the
+    // switched line dates; stripping headers still equals render_lines.
+    let stored = render_grouped(&st.store, &hs, &preds, SearchGroupBy::Day, true);
+    assert_eq!(headers(&stored), ["## 2024-01-01\n"]);
+    assert_eq!(
+        without_headers(&stored),
+        render_lines(&st.store, &hs, &preds, true)
     );
 }
 

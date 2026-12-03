@@ -122,7 +122,7 @@ Wyszukiwanie hybrydowe we wszystkich poziomach pamięci.
 |---------------|--------|----------|-------------------------------------------|
 | `query`       | string | tak      | Zapytanie wyszukiwania                    |
 | `top_k`       | int    | nie      | Maksymalna liczba wyników (domyślnie: 10) |
-| `time_filter` | string | nie      | "today", "this_week", "this_month"        |
+| `time_filter` | string | nie      | Twardy dolny limit daty zapisu/rejestracji (`YYYY-MM-DD`): tylko wspomnienia zapisane w tym dniu lub później |
 
 **Przykład:**
 
@@ -136,6 +136,7 @@ memory_search(query: "What IDE does the user prefer?")
 - Uwzględnia spadek w czasie (nowsze wspomnienia uzyskują wyższy wynik)
 - Usuwa niemal identyczne wyniki
 - Oznacza zastąpione fakty jako `[UPDATED]`
+- `time_filter` to prawdziwy filtr na **dacie zapisu/rejestracji** (kiedy wspomnienie zostało zapisane), a nie na dacie zdarzenia: zostawia tylko wspomnienia zapisane w podanym dniu `YYYY-MM-DD` lub później i nigdy nie poszerza wyników ani nie łączy ich z torami bez daty / z osią daty zdarzenia. Gdy jest ustawiony, etykieta `[date]` każdego wyniku pokazuje tę datę zapisu — oś, po której filtrowano — zamiast daty zdarzenia/obserwacji; bez niego `[date]` pozostaje bez zmian. Do podróży w czasie po tym, kiedy fakt był prawdziwy, użyj `valid_at` lub daty w treści zapytania
 - Dla zapytań agregujących („ile...”) zwiększa `top_k` do 30
 - Każdy wiersz wyniku kończy się wartością `chunk_id` — można jej bezpośrednio użyć w `memory_history`, `memory_delete`, lub `memory_feedback`
 - **Opcjonalnie** (`[search] evidence_fields = true`, domyślnie wyłączone — zobacz [Konfiguracja](configuration.md#search)): każdy wiersz zawiera przed wynikiem ujęty w nawiasy znacznik dowodowy — `[author: user; conversation: YYYY-MM-DD; event: YYYY-MM-DD (resolved|unknown); source: <id>]` — wymieniający tylko elementy znane dla danego wspomnienia (wiersz bez żadnego z nich pozostaje bez zmian). Zakres bajtów źródła (`byte_start`/`byte_end`) jest udostępniany tylko przez interfejs REST.

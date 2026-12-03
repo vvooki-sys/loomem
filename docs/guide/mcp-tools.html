@@ -347,7 +347,7 @@ a:hover{text-decoration:underline}
 <td><code>time_filter</code></td>
 <td>string</td>
 <td>no</td>
-<td>"today", "this_week", "this_month"</td>
+<td>Hard lower bound on the storage/record date (<code>YYYY-MM-DD</code>): only memories recorded on/after this date</td>
 </tr>
 </tbody>
 </table>
@@ -359,6 +359,7 @@ a:hover{text-decoration:underline}
 - Applies time decay (recent memories score higher)
 - Deduplicates near-identical results
 - Marks superseded facts with <code>[UPDATED]</code>
+- <code>time_filter</code> is a true filter on the <strong>storage/record date</strong> (when a memory was recorded), not the event date: it keeps only memories recorded on/after the given <code>YYYY-MM-DD</code> and never widens results or unions with undated/event-date lanes. When it is set, each result's <code>[date]</code> label shows that storage date — the axis that was filtered — instead of the event/observed date; without it, <code>[date]</code> is unchanged. For time-travel over when a fact was true, use <code>valid_at</code> or a date in the query text
 - For aggregation queries ("how many..."), boosts <code>top_k</code> to 30
 - Each result line ends with its <code>chunk_id</code> — usable directly for <code>memory_history</code>, <code>memory_delete</code>, or <code>memory_feedback</code>
 - <strong>Opt-in</strong> (<code>[search] evidence_fields = true</code>, off by default — see <a href="configuration.html#search">Configuration</a>): each line carries a bracketed evidence tag before the score — <code>[author: user; conversation: YYYY-MM-DD; event: YYYY-MM-DD (resolved|unknown); source: &lt;id&gt;]</code> — listing only the parts known for that memory (a line with none of them is unchanged). The source byte range (<code>byte_start</code>/<code>byte_end</code>) is exposed on the REST surface only</p>

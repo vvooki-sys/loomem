@@ -47,6 +47,39 @@ pub(crate) fn date_prefix(chunk: Option<&Chunk>, timestamp: Option<i64>) -> Stri
         })
 }
 
+/// `memory_search` date tag for one hit, choosing the axis the query filtered
+/// on. By default (`stored_axis` false) this is [`date_prefix`] — byte-identical
+/// to the pre-Stage-2 event/observed/legacy rendering. When the query carries a
+/// hard storage-date filter (`stored_from`, from MCP `time_filter` — Stage 1),
+/// `stored_axis` is true and the tag instead reports the record timestamp
+/// (`Chunk::timestamp`) that Stage 1 actually cut on, so the shown `[date]`
+/// matches what was filtered. Owned-ingest chunks keep the `recorded:`
+/// vocabulary; legacy chunks show the bare storage date, preserving the
+/// empty-date form when no timestamp is known. Only the label changes — the
+/// event-date axis (`date_from`/`date_to`/`valid_at`) and all filtering stay
+/// untouched.
+pub(crate) fn search_date_prefix(
+    chunk: Option<&Chunk>,
+    timestamp: Option<i64>,
+    stored_axis: bool,
+) -> String {
+    if !stored_axis {
+        return date_prefix(chunk, timestamp);
+    }
+    let recorded = chunk
+        .and_then(|chunk| i64::try_from(chunk.timestamp).ok())
+        .or(timestamp)
+        .and_then(|value| DateTime::from_timestamp(value, 0))
+        .map(|date| date.format("%Y-%m-%d").to_string());
+    let owned = chunk.is_some_and(|chunk| new_ingest_date_prefix(chunk).is_some());
+    match recorded {
+        Some(date) if owned => format!("recorded:{date}"),
+        Some(date) => date,
+        None if owned => "recorded:unknown".to_string(),
+        None => String::new(),
+    }
+}
+
 /// Render only authoritative live same-stream memories; stale index text is not evidence.
 pub(crate) fn live_context_line(
     store: &loomem_core::storage::RocksDbStore,
@@ -211,6 +244,73 @@ mod tests {
         ] {
             assert_eq!(new_ingest_date_prefix(&forged), None);
         }
+    }
+
+    // Stage 2: `search_date_prefix` reports the record axis when a storage-date
+    // filter is active, and is byte-identical to `date_prefix` otherwise. The
+    // record timestamp here is 1_704_067_200 = 2024-01-01.
+    #[test]
+    fn stored_axis_reports_record_date_without_touching_the_event_axis() {
+        // Owned fact: event date wins on the event axis, record date on the
+        // storage axis — the event date is never shown once filtered on storage.
+        let fact = chunk(marker("fact", json!("2026-10-20")), Some("2020-02-03"));
+        assert_eq!(
+            search_date_prefix(Some(&fact), Some(1_704_067_200), false),
+            "event:2020-02-03"
+        );
+        assert_eq!(
+            search_date_prefix(Some(&fact), Some(1_704_067_200), false),
+            date_prefix(Some(&fact), Some(1_704_067_200)),
+            "stored_axis=false must equal date_prefix"
+        );
+        assert_eq!(
+            search_date_prefix(Some(&fact), Some(1_704_067_200), true),
+            "recorded:2024-01-01"
+        );
+
+        // Owned source with only an observation date: observed on the event
+        // axis, recorded on the storage axis.
+        let source = chunk(marker("source", json!("2026-10-20")), None);
+        assert_eq!(
+            search_date_prefix(Some(&source), Some(1_704_067_200), false),
+            "observed:2026-10-20"
+        );
+        assert_eq!(
+            search_date_prefix(Some(&source), Some(1_704_067_200), true),
+            "recorded:2024-01-01"
+        );
+
+        // Legacy chunk (no owned provenance): bare event date on the event
+        // axis, bare record date on the storage axis — no `recorded:` prefix.
+        let legacy = chunk(Value::Null, Some("2020-02-03"));
+        assert_eq!(
+            search_date_prefix(Some(&legacy), Some(1_704_067_200), false),
+            "2020-02-03"
+        );
+        assert_eq!(
+            search_date_prefix(Some(&legacy), Some(1_704_067_200), true),
+            "2024-01-01"
+        );
+
+        // An over-`i64` record timestamp: `recorded:unknown` for an owned
+        // chunk, empty for a chunk with no readable date at all.
+        let mut overflow = chunk(marker("fact", json!("2026-10-20")), Some("2020-02-03"));
+        overflow.timestamp = u64::MAX;
+        assert_eq!(
+            search_date_prefix(Some(&overflow), None, true),
+            "recorded:unknown"
+        );
+        assert_eq!(search_date_prefix(None, None, true), "");
+
+        // A missing chunk falls back to the result's own timestamp on both axes.
+        assert_eq!(
+            search_date_prefix(None, Some(1_704_067_200), true),
+            "2024-01-01"
+        );
+        assert_eq!(
+            search_date_prefix(None, Some(1_704_067_200), false),
+            "2024-01-01"
+        );
     }
 
     #[test]

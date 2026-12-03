@@ -882,6 +882,14 @@ async fn tool_search(
         debug_channels: false,
     };
 
+    // Stage 2 (2026-12-03): when the query carries a hard storage-date filter
+    // (`stored_from`, from `time_filter`), each result's `[date]` tag reports
+    // the record axis Stage 1 cut on, not the event date — so the shown date
+    // matches what was filtered. No bounds set → event axis, byte-identical to
+    // before. A set-but-invalid bound errors earlier in `search_handler`, so we
+    // only reach rendering with a valid filter.
+    let stored_axis = req.stored_from.is_some() || req.stored_to.is_some();
+
     // Construct auth context from MCP-authenticated stream_id
     // Internal synthetic auth for a nested handler call. The caller's real
     // auth was already enforced by the outer MCP request handler; this stub
@@ -912,7 +920,8 @@ async fn tool_search(
             // cause silent undercounts (Greptile #26 P1).
             // A rendered predecessor line (`[mcp] search_include_predecessor`)
             // is charged to its hit; with the lever off `preds` is empty.
-            let preds = predecessors_for(state, stream_id, &resp.results, is_aggregation);
+            let preds =
+                predecessors_for(state, stream_id, &resp.results, is_aggregation, stored_axis);
             if let (Some(max_tokens), false) = (args.max_context_tokens, is_aggregation) {
                 let costs = resp.results.iter().map(|r| token_cost(r, &preds));
                 resp.results.truncate(budget_keep_count(costs, max_tokens));
@@ -937,7 +946,13 @@ async fn tool_search(
             // [UPDATED] note, evidence suffix, score, id) — see
             // `search_format::render_line`; `## <key>` group headers between
             // them with `[mcp] search_group_by` (never for aggregations).
-            text.push_str(&render_for(state, &resp.results, &preds, is_aggregation));
+            text.push_str(&render_for(
+                state,
+                &resp.results,
+                &preds,
+                is_aggregation,
+                stored_axis,
+            ));
             text.push_str("\nNote: When facts have dates, ALWAYS prefer the most recent version. Items marked [UPDATED] supersede older versions.");
             Ok(ToolResult::text(text))
         }

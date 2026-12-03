@@ -287,7 +287,7 @@ a:hover{text-decoration:underline}
 <td><code>time_filter</code></td>
 <td>string</td>
 <td>nie</td>
-<td>"today", "this_week", "this_month"</td>
+<td>Twardy dolny limit daty zapisu/rejestracji (<code>YYYY-MM-DD</code>): tylko wspomnienia zapisane w tym dniu lub później</td>
 </tr>
 </tbody>
 </table>
@@ -299,6 +299,7 @@ a:hover{text-decoration:underline}
 - Uwzględnia spadek w czasie (nowsze wspomnienia uzyskują wyższy wynik)
 - Usuwa niemal identyczne wyniki
 - Oznacza zastąpione fakty jako <code>[UPDATED]</code>
+- <code>time_filter</code> to prawdziwy filtr na <strong>dacie zapisu/rejestracji</strong> (kiedy wspomnienie zostało zapisane), a nie na dacie zdarzenia: zostawia tylko wspomnienia zapisane w podanym dniu <code>YYYY-MM-DD</code> lub później i nigdy nie poszerza wyników ani nie łączy ich z torami bez daty / z osią daty zdarzenia. Gdy jest ustawiony, etykieta <code>[date]</code> każdego wyniku pokazuje tę datę zapisu — oś, po której filtrowano — zamiast daty zdarzenia/obserwacji; bez niego <code>[date]</code> pozostaje bez zmian. Do podróży w czasie po tym, kiedy fakt był prawdziwy, użyj <code>valid_at</code> lub daty w treści zapytania
 - Dla zapytań agregujących („ile...”) zwiększa <code>top_k</code> do 30
 - Każdy wiersz wyniku kończy się wartością <code>chunk_id</code> — można jej bezpośrednio użyć w <code>memory_history</code>, <code>memory_delete</code>, lub <code>memory_feedback</code>
 - <strong>Opcjonalnie</strong> (<code>[search] evidence_fields = true</code>, domyślnie wyłączone — zobacz <a href="/pl/guide/configuration.html#search">Konfiguracja</a>): każdy wiersz zawiera przed wynikiem ujęty w nawiasy znacznik dowodowy — <code>[author: user; conversation: YYYY-MM-DD; event: YYYY-MM-DD (resolved|unknown); source: &lt;id&gt;]</code> — wymieniający tylko elementy znane dla danego wspomnienia (wiersz bez żadnego z nich pozostaje bez zmian). Zakres bajtów źródła (<code>byte_start</code>/<code>byte_end</code>) jest udostępniany tylko przez interfejs REST.</p>

@@ -106,7 +106,7 @@ Hybrid search across all memory tiers.
 |-----------|------|----------|-------------|
 | `query` | string | yes | Search query |
 | `top_k` | int | no | Max results (default: 10) |
-| `time_filter` | string | no | "today", "this_week", "this_month" |
+| `time_filter` | string | no | Hard lower bound on the storage/record date (`YYYY-MM-DD`): only memories recorded on/after this date |
 
 **Example:**
 
@@ -119,6 +119,7 @@ memory_search(query: "What IDE does the user prefer?")
 - Applies time decay (recent memories score higher)
 - Deduplicates near-identical results
 - Marks superseded facts with `[UPDATED]`
+- `time_filter` is a true filter on the **storage/record date** (when a memory was recorded), not the event date: it keeps only memories recorded on/after the given `YYYY-MM-DD` and never widens results or unions with undated/event-date lanes. When it is set, each result's `[date]` label shows that storage date — the axis that was filtered — instead of the event/observed date; without it, `[date]` is unchanged. For time-travel over when a fact was true, use `valid_at` or a date in the query text
 - For aggregation queries ("how many..."), boosts `top_k` to 30
 - Each result line ends with its `chunk_id` — usable directly for `memory_history`, `memory_delete`, or `memory_feedback`
 - **Opt-in** (`[search] evidence_fields = true`, off by default — see [Configuration](configuration.md#search)): each line carries a bracketed evidence tag before the score — `[author: user; conversation: YYYY-MM-DD; event: YYYY-MM-DD (resolved|unknown); source: <id>]` — listing only the parts known for that memory (a line with none of them is unchanged). The source byte range (`byte_start`/`byte_end`) is exposed on the REST surface only
