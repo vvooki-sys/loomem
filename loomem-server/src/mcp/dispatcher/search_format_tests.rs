@@ -181,3 +181,115 @@ async fn stored_axis_switches_the_date_label_to_the_record_date() {
         "storage axis (time_filter) shows the record date, never the event date"
     );
 }
+
+const DAY0: i64 = 1_685_577_600; // 2023-06-01
+
+/// A legacy chunk with an explicit record timestamp and an event date on a
+/// different day, so its two axes never collide.
+fn dated_chunk_at(id: &str, content: &str, event_date: &str, ts: i64) -> Chunk {
+    let mut c: Chunk = serde_json::from_value(json!({
+        "id": id, "content": content,
+        "stream": STREAM, "level": 0, "score": 1.0, "timestamp": ts,
+        "consolidated": false, "dormant": false, "in_progress": false
+    }))
+    .unwrap();
+    let fact = loomem_core::memory_extractor::ExtractedFact {
+        content: content.into(),
+        fact_type: "event".into(),
+        subject: None,
+        event_date: Some(event_date.to_string()),
+        event_date_context: None,
+        confidence: 0.9,
+        attributed_to: None,
+    };
+    c.extraction_meta = Some(fact.to_extraction_meta(None, STREAM));
+    c
+}
+
+/// Persist a chunk at its own record timestamp (unlike `persist`, which pins
+/// every chunk to `RECORDED`).
+async fn persist_at(state: &Arc<AppState>, chunk: Chunk) {
+    let content = chunk.content.clone();
+    let ts = i64::try_from(chunk.timestamp).unwrap();
+    crate::handlers::ingest::persist_chunk(
+        state, chunk, &content, "default", "default", STREAM, 0, ts, None, None,
+    )
+    .await
+    .unwrap();
+}
+
+/// Test app with day grouping and predecessor lines on, LLM pinned off.
+fn grouped_state_with_predecessor() -> Arc<AppState> {
+    let (_, original) = crate::tests::make_test_app();
+    let mut config = original.config.clone();
+    config.mcp.search_include_predecessor = true;
+    config.mcp.search_group_by = loomem_core::config::SearchGroupBy::Day;
+    config.llm.api_key = None;
+    config.llm.api_key_env = "LOOMEM_TEST_KEY_THAT_IS_NEVER_SET".into();
+    config.llm.providers.clear();
+    crate::tests::make_test_app_cfg(config).1
+}
+
+/// Stage 2, through the public `tool_search` entry point (not the renderers
+/// directly): `time_filter` must switch EVERY displayed date — the hit `[date]`,
+/// the `## <day>` group header and the `↳ previously` predecessor line — to the
+/// storage axis, and omitting it must keep them all on the event axis. This is
+/// the test that fails if `tool_search` ever stops computing/forwarding the
+/// `stored_axis` flag to any of those three renderers.
+#[tokio::test]
+async fn tool_search_time_filter_switches_every_displayed_date_to_the_storage_axis() {
+    let state = grouped_state_with_predecessor();
+    // Predecessor (no longer latest): event 2019-01-01, recorded 2023-06-01.
+    let mut old = dated_chunk_at("pp-old", "stage2pubpath earlier value", "2019-01-01", DAY0);
+    old.is_latest = false;
+    persist_at(&state, old).await;
+    // The hit: event 2020-02-03, recorded 2024-01-01, supersedes the old one.
+    let mut cur = dated_chunk_at(
+        "pp-cur",
+        "stage2pubpath current value",
+        "2020-02-03",
+        RECORDED,
+    );
+    cur.supersedes_id = Some("pp-old".into());
+    persist_at(&state, cur).await;
+
+    // No time_filter → event axis for the hit, the day header and the predecessor.
+    let event = tool_search(
+        &state,
+        json!({"query": "stage2pubpath", "top_k": 1}),
+        STREAM,
+    )
+    .await
+    .unwrap();
+    let t = &event.content[0].text;
+    assert!(t.contains("## 2020-02-03"), "event-date day header: {t}");
+    assert!(t.contains("[2020-02-03]"), "hit shows the event date: {t}");
+    assert!(
+        t.contains("↳ previously [2019-01-01]:"),
+        "predecessor shows its event date: {t}"
+    );
+    assert!(
+        !t.contains("2024-01-01") && !t.contains("2023-06-01"),
+        "no storage dates leak onto the event axis: {t}"
+    );
+
+    // time_filter set → storage axis everywhere; the hit passes (recorded 2024-01-01).
+    let stored = tool_search(
+        &state,
+        json!({"query": "stage2pubpath", "top_k": 1, "time_filter": "2024-01-01"}),
+        STREAM,
+    )
+    .await
+    .unwrap();
+    let s = &stored.content[0].text;
+    assert!(s.contains("## 2024-01-01"), "storage-date day header: {s}");
+    assert!(s.contains("[2024-01-01]"), "hit shows the record date: {s}");
+    assert!(
+        s.contains("↳ previously [2023-06-01]:"),
+        "predecessor shows its record date: {s}"
+    );
+    assert!(
+        !s.contains("2020-02-03") && !s.contains("2019-01-01"),
+        "no event dates leak onto the storage axis: {s}"
+    );
+}
