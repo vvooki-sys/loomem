@@ -142,3 +142,13 @@ async fn default_mcp_tools_list_matches_snapshot() {
     let actual = serde_json::to_string_pretty(result).expect("pretty json") + "\n";
     assert_snapshot("default_mcp_tools.json", MCP_TOOLS_SNAPSHOT, &actual);
 }
+
+/// The public builder used by the stock binary and by embedding binaries
+/// registers the same routes as the test fixture.
+#[tokio::test]
+async fn build_router_matches_route_snapshot() {
+    let (_, state) = make_test_app();
+    let opts = crate::server::ServerOptions::new(state.config.clone());
+    let app = crate::server::build_router(state, &opts).expect("build_router");
+    assert_snapshot("default_routes.txt", ROUTES_SNAPSHOT, &route_table(&app));
+}
