@@ -115,6 +115,8 @@ Skip B/C for docs-only and internal cycles (test refactors, clippy batches, beha
 
 `Chunk`, `ExtractionMeta`, `FactType` and friends are serialized into RocksDB. Existing databases hold old serializations. Therefore **every new field on a persisted struct must be `#[serde(default)]`** (or `Option<T>`), or deserializing an existing DB fails. This is already the pattern in `config.rs` and `audit.rs` — follow it. When in doubt about whether a struct is persisted, check whether it crosses the storage boundary in `loomem-core/src/storage.rs`.
 
+The other direction is a rollback: an older binary reading a row a newer one wrote. `Chunk` and the structs nested in a chunk row (`ExtractionMeta`, `FragmentMeta`, `SourceTag`) keep fields they do not know in `extra` (`#[serde(flatten)]`) and write them back on every read-modify-write. **A new struct nested in a chunk row must do the same.** Consequence for new fields: an older binary *keeps* a newer field while it rewrites the known fields around it, so a field derived from other fields can go stale after a rollback and needs its own staleness check (for example, a hash or version of the inputs it was derived from). A new enum variant is **not** rollback-safe: an unknown variant fails to decode, and the older binary cannot read the row at all.
+
 ---
 
 ## `config.toml` — required keys and the model-inheritance exception

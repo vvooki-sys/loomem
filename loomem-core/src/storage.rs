@@ -116,8 +116,9 @@ pub struct ExtractionMeta {
     /// deserializing unchanged).
     #[serde(default)]
     pub attributed_to: Option<String>,
-    /// Fields this binary does not know, kept verbatim so a read-modify-write
-    /// never drops what a newer release wrote (see `Chunk::extra`). Empty for
+    /// Fields this binary does not know, kept so a read-modify-write never
+    /// drops what a newer release wrote. Values are kept, not bytes (key
+    /// order and number formatting as described on `Chunk::extra`). Empty for
     /// metadata this binary builds itself, and then not serialized, so such
     /// rows stay byte-identical. Must stay the last field.
     #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
@@ -236,10 +237,14 @@ pub struct Chunk {
     #[serde(default)]
     pub fragment: Option<crate::fragments::FragmentMeta>,
 
-    /// Top-level fields this binary does not know, kept verbatim so that a
+    /// Top-level fields this binary does not know, kept so that a
     /// read-modify-write (access count, boost, consolidation, ...) never drops
-    /// data written by a newer release or another build of the engine. Empty
-    /// for every chunk this binary writes itself, and then not serialized, so
+    /// data written by a newer release or another build of the engine. Their
+    /// values are kept, not their bytes: on rewrite they follow the known
+    /// fields in sorted key order, numbers are re-serialized by serde_json
+    /// (`2.50` becomes `2.5`; an integer outside the i64/u64 range loses
+    /// precision), and of a duplicated unknown key the last value wins. Empty for
+    /// every chunk this binary writes itself, and then not serialized, so
     /// such rows stay byte-identical. Must stay the last field.
     #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub extra: serde_json::Map<String, serde_json::Value>,
