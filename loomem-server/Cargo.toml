@@ -9,10 +9,6 @@ license.workspace = true
 [lints]
 workspace = true
 
-[lib]
-# Original unit tests remain in the server binary with its HTTP router fixture.
-test = false
-
 [[bin]]
 name = "loomem-server"
 path = "src/main.rs"
