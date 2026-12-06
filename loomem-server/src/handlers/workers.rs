@@ -155,7 +155,7 @@ pub async fn admin_streams_stats_handler(
     // Pass 1: scan chunks (including soft-deleted) and aggregate.
     for prefix in &[b"chunk:L0:", b"chunk:L1:"] {
         for (_, value) in state.store.prefix_scan(*prefix) {
-            let chunk: loomem_core::storage::Chunk = match serde_json::from_slice(&value) {
+            let chunk = match loomem_core::storage::RocksDbStore::decode_chunk_envelope(&value) {
                 Ok(c) => c,
                 Err(_) => continue,
             };

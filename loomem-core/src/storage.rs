@@ -278,6 +278,18 @@ pub(crate) struct StoredChunkRead {
     pub(crate) encrypted_payload: Vec<u8>,
 }
 
+/// Routing-only read of the on-disk envelope for
+/// `RocksDbStore::decode_chunk_envelope`: like `StoredChunkRead`, but the
+/// ciphertext is skipped while parsing instead of being collected into bytes
+/// that would only be thrown away.
+#[derive(Deserialize)]
+struct StoredChunkRoutingRead {
+    #[serde(flatten)]
+    chunk: Chunk,
+    #[serde(default, rename = "encrypted_payload")]
+    _payload: serde::de::IgnoredAny,
+}
+
 /// Derive trust level from source field.
 pub fn derive_trust_level(source: Option<&str>) -> String {
     match source {
@@ -666,6 +678,19 @@ impl RocksDbStore {
         }
         self.set_embedding_dim(configured_dim)?;
         Ok(())
+    }
+
+    /// Decode a stored chunk row WITHOUT decrypting it, for scans that read
+    /// only the plaintext routing fields (stream, level, timestamps, flags).
+    /// Field values are exactly as stored: on an encrypted row `content`,
+    /// `metadata` and `extraction_meta` are the cleared placeholders. The
+    /// envelope's `encrypted_payload` is dropped, so `extra` holds only
+    /// fields this binary does not know. Use `decode_chunk` for anything that
+    /// needs the content.
+    pub fn decode_chunk_envelope(bytes: &[u8]) -> Result<Chunk> {
+        let staged: StoredChunkRoutingRead =
+            serde_json::from_slice(bytes).context("Failed to deserialize chunk envelope")?;
+        Ok(staged.chunk)
     }
 
     /// /138 §D: single decode chokepoint, inverse of the `store_chunk` write

@@ -315,3 +315,41 @@ fn nested_unknown_fields_survive_access_count_rewrite_encrypted() {
     assert_eq!(read.access_count, 1, "the mutation landed");
     assert_nested_extra(&read);
 }
+
+// ── Envelope decode without decryption (`decode_chunk_envelope`) ──
+
+#[test]
+fn envelope_decode_of_encrypted_row_matches_bare_decode_without_payload() {
+    let tmp = TempDir::new().expect("tempdir");
+    let store = RocksDbStore::open(tmp.path(), &config()).expect("open");
+    let provider = Arc::new(MasterKeyEnvProvider::new([7u8; 32], store.db_arc()));
+    let store = store.with_encryption_provider(provider);
+    store_with_ancestor(&store, &nested_chunk("c-env"));
+    let row = store.get(b"chunk:L0:c-env").expect("get").expect("row");
+
+    let envelope = RocksDbStore::decode_chunk_envelope(&row).expect("envelope");
+    assert!(envelope.extra.is_empty(), "the payload key is not unknown");
+    assert_eq!(envelope.content, "", "content stays as stored");
+    assert!(envelope.extraction_meta.is_none(), "not decrypted");
+
+    let mut bare: Chunk = serde_json::from_slice(&row).expect("bare decode");
+    assert!(bare.extra.remove("encrypted_payload").is_some());
+    assert!(bare.extra.is_empty());
+    assert_eq!(
+        serde_json::to_value(&envelope).expect("value"),
+        serde_json::to_value(&bare).expect("value"),
+        "same known-field values as a bare decode"
+    );
+}
+
+#[test]
+fn envelope_decode_of_plaintext_row_keeps_unknown_fields() {
+    let row = row_with_unknown_fields(FULL_GOLDEN.as_bytes());
+    let envelope = RocksDbStore::decode_chunk_envelope(&row).expect("envelope");
+    let bare: Chunk = serde_json::from_slice(&row).expect("bare decode");
+    assert_eq!(envelope.extra.len(), 4);
+    assert_eq!(
+        serde_json::to_value(&envelope).expect("value"),
+        serde_json::to_value(&bare).expect("value")
+    );
+}
