@@ -147,7 +147,7 @@ How AI sessions work in this repo (Claude Code first; other tools follow the sam
 ## When in doubt — stop and ask
 
 - Breaking up a function > 500 SLOC (architectural, not operational).
-- Touching a **god file** (large inherited files; hottest are `handlers/search.rs`, `core/storage.rs`, `handlers/admin.rs`, `mcp/dispatcher.rs`, `server/main.rs`, `core/graph/mod.rs` — run `wc -l` for current sizes). Each modification needs a `Critical file rationale:` line in the commit (why it's minimal-risk: doesn't change control flow/behavior + what was verified).
+- Touching a **god file** (large inherited files; hottest are `handlers/search.rs`, `core/storage.rs`, `handlers/admin.rs`, `mcp/dispatcher.rs`, `core/graph/mod.rs` — run `wc -l` for current sizes). Each modification needs a `Critical file rationale:` line in the commit (why it's minimal-risk: doesn't change control flow/behavior + what was verified).
 - Touching crypto / at-rest encryption (`loomem-core/src/crypto/`, `encrypt_backfill/`) — a mistake here loses or leaks data.
 - Adding a dependency, or being unsure which layer (handler / core / storage) code belongs in.
 - An existing test starts failing and you don't understand why.
