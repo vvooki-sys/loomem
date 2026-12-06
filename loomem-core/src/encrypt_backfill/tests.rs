@@ -66,6 +66,7 @@ fn make_chunk(id: &str, stream: &str) -> Chunk {
         last_rated_at: None,
         provenance_role: crate::storage::ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     }
 }
 

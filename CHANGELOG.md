@@ -58,6 +58,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and failed again on every run. Every final failure is now counted in
   `llm_failures_recent`. With `fallback_to_regex = false` the error goes to
   consolidation as before, with one WARN line.
+- Rewriting a chunk no longer drops fields this binary does not know.
+  Unknown top-level chunk fields were ignored on read, so any
+  read-modify-write (the access count bumped on retrieval, a boost,
+  consolidation) silently deleted data that a newer release, a fork or an
+  embedding binary had written, for example after a rollback. `Chunk` now
+  keeps them in `extra` (`#[serde(flatten)]`, a JSON map) and writes them
+  back unchanged, on the plaintext and the encrypted path. A chunk without
+  unknown fields serializes byte-identically, and legacy rows decode as
+  before. `extra` is a new public field, so code that builds `Chunk` with a
+  struct literal must add `extra: Default::default()`. A chunk whose
+  unknown fields contain the reserved envelope key `encrypted_payload` is
+  refused on write instead of being stored.
 
 ## [0.6.0] - 2026-12-01
 

@@ -550,6 +550,7 @@ pub async fn store_handler(
         last_rated_at: None,
         provenance_role: loomem_core::storage::ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     };
 
     // Contradiction detection: check if new chunk updates/extends existing memory
@@ -959,6 +960,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: loomem_core::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         }
     }
 

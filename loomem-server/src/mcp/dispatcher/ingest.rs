@@ -334,6 +334,7 @@ fn base_chunk(context: &IngestContext<'_>, id: String, content: String, kind: &s
         last_rated_at: None,
         provenance_role: ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     }
 }
 

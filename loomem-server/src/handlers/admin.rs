@@ -1721,6 +1721,7 @@ fn build_extracted_fact_chunk(
         last_rated_at: None,
         provenance_role: loomem_core::storage::ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     }
 }
 
@@ -2465,6 +2466,7 @@ mod reprocess_handler_tests {
             last_rated_at: None,
             provenance_role: loomem_core::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         }
     }
 
@@ -2700,6 +2702,7 @@ mod api_get_memory_handler_tests {
             last_rated_at: None,
             provenance_role: loomem_core::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         }
     }
 

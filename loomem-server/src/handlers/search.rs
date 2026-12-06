@@ -3253,6 +3253,7 @@ mod tests {
                 last_rated_at: None,
                 provenance_role: loomem_core::storage::ProvenanceRole::Claim,
                 fragment: None,
+                extra: Default::default(),
             }
         }
 
@@ -3916,6 +3917,7 @@ mod tests {
                 last_rated_at: None,
                 provenance_role: loomem_core::storage::ProvenanceRole::Claim,
                 fragment: None,
+                extra: Default::default(),
             }
         }
 
@@ -4146,6 +4148,7 @@ mod agent_filter_tests {
             last_rated_at: None,
             provenance_role: loomem_core::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         }
     }
 
@@ -4480,6 +4483,7 @@ mod stream_scoping_e2e_tests {
             last_rated_at: None,
             provenance_role: loomem_core::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         }
     }
 

@@ -100,6 +100,7 @@ fn chunk(
         last_rated_at: None,
         provenance_role: ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     }
 }
 

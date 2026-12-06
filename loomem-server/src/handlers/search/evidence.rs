@@ -305,6 +305,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: loomem_core::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         };
         chunk.is_latest = id != "superseded";
         chunk.deleted_at = (id == "deleted").then_some(1);
