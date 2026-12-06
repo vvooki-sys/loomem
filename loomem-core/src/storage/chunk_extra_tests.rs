@@ -353,3 +353,162 @@ fn envelope_decode_of_plaintext_row_keeps_unknown_fields() {
         serde_json::to_value(&bare).expect("value")
     );
 }
+
+// ── Encrypted store: byte identity, backfill, combined rows ──
+
+/// `nested_chunk("c-t1")` stored on an encrypted store after its lineage
+/// parent, with the trailing `encrypted_payload` key cut off. Captured byte
+/// for byte from the previous revision (before any `extra` field existed);
+/// the ciphertext has a random nonce and is not pinned.
+const T1_ENVELOPE_GOLDEN: &str = r#"{"id":"c-t1","content":"","stream":"s","level":0,"score":1.0,"timestamp":1000,"consolidated":false,"dormant":false,"in_progress":false,"prompt_version":null,"source_ids":null,"last_decay":null,"metadata":null,"importance":null,"persistent":false,"last_implicit_boost":null,"access_count":0,"source":{"agent":"cli","session":"s1","channel":"mcp"},"created_by":null,"updated_at":null,"valid_from":null,"valid_until":null,"is_latest":true,"superseded_by":null,"supersedes_id":null,"root_memory_id":null,"version":1,"memory_type":null,"extraction_meta":null,"deleted_at":null,"trust_level":null,"ingester_user_id":null,"alpha":1.0,"beta":1.0,"harmful_count":0,"n_ratings":0,"last_rated_at":null,"provenance_role":"Claim","fragment":{"source_id":"src","byte_start":0,"byte_end":10,"turn_index":2,"role":"user","conversation_date":"2026-11-01"}}"#;
+/// The decrypted payload of the same row, from the previous revision.
+const T1_PAYLOAD_GOLDEN: &str = r#"["legacy row",null,{"fact_type":"preference_or_decision","subject":"user","event_date":"2026-11-20","event_date_context":"last week","supersedes":null,"superseded_by":null,"confidence":0.92,"extracted_from":"conversation","extraction_model":"m1","original_content":"orig","topic":"habits","attributed_to":"user"}]"#;
+
+const PAYLOAD_KEY: &str = ",\"encrypted_payload\":[";
+
+fn encrypted_store(path: &std::path::Path) -> RocksDbStore {
+    let store = RocksDbStore::open(path, &config()).expect("open");
+    let provider = Arc::new(MasterKeyEnvProvider::new([7u8; 32], store.db_arc()));
+    store.with_encryption_provider(provider)
+}
+
+/// Split a stored encrypted row into the byte-exact envelope without its
+/// trailing payload key, and the decrypted payload bytes.
+fn split_encrypted_row(store: &RocksDbStore, row: &[u8]) -> (String, Vec<u8>) {
+    let text = std::str::from_utf8(row).expect("utf8");
+    let at = text.rfind(PAYLOAD_KEY).expect("payload key");
+    assert!(text.ends_with("]}"), "the payload is the last key");
+    let value: Value = serde_json::from_slice(row).expect("json");
+    let blob: Vec<u8> = serde_json::from_value(value["encrypted_payload"].clone()).expect("blob");
+    let stream = value["stream"].as_str().expect("stream");
+    let payload = store
+        .encryption_provider()
+        .decrypt(stream, &blob)
+        .expect("decrypt");
+    (format!("{}}}", &text[..at]), payload)
+}
+
+fn payload_meta_unknown(payload: &[u8]) -> Value {
+    let tuple: Value = serde_json::from_slice(payload).expect("payload json");
+    tuple[2]["zz_nested"].clone()
+}
+
+#[test]
+fn encrypted_row_without_unknown_fields_matches_previous_revision() {
+    let tmp = TempDir::new().expect("tempdir");
+    let store = encrypted_store(tmp.path());
+    store_with_ancestor(&store, &nested_chunk("c-t1"));
+    let row = store.get(b"chunk:L0:c-t1").expect("get").expect("row");
+    let (envelope, payload) = split_encrypted_row(&store, &row);
+    assert_eq!(envelope, T1_ENVELOPE_GOLDEN);
+    assert_eq!(
+        std::str::from_utf8(&payload).expect("utf8"),
+        T1_PAYLOAD_GOLDEN
+    );
+}
+
+#[tokio::test]
+async fn encrypt_backfill_keeps_unknown_fields_where_they_were() {
+    use crate::backfill_trace::TraceLog;
+    use crate::encrypt_backfill::{run_encrypt_backfill, EncryptBackfillParams};
+    use crate::graph::GraphStore;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let db = tmp.path().join("db");
+    let key = b"chunk:L0:c-backfill";
+    {
+        let plain = RocksDbStore::open(&db, &config()).expect("open plaintext");
+        store_with_ancestor(&plain, &nested_chunk("c-backfill"));
+        let row = plain.get(key).expect("get").expect("row");
+        let foreign = row_with_unknown_fields(&row_with_nested_unknown_fields(&row));
+        plain.put(key, &foreign).expect("put foreign row");
+    }
+    let store = Arc::new(encrypted_store(&db));
+    let graph = Arc::new(GraphStore::new(store.clone()));
+    let params = EncryptBackfillParams {
+        snapshot_token: "snap-20260101-test-aabbccdd".to_string(),
+        batch_size: 10,
+        inter_batch_sleep_ms: 0,
+    };
+    let trace = TraceLog::new(tmp.path().to_str().expect("utf8 path"));
+    run_encrypt_backfill(&store, &graph, &params, &trace)
+        .await
+        .expect("backfill");
+
+    let row = store.get(key).expect("get").expect("row");
+    // Outside the payload, in plaintext: top-level, `source`, `fragment`.
+    assert_unknown_fields_kept(&row);
+    assert_nested_kept(&row, &["fragment", "source"]);
+    let (envelope, payload) = split_encrypted_row(&store, &row);
+    assert!(
+        envelope.contains("\"content\":\"\""),
+        "content is encrypted"
+    );
+    assert!(envelope.contains("\"extraction_meta\":null"));
+    // Inside the payload: the unknown `extraction_meta` field.
+    assert_eq!(
+        payload_meta_unknown(&payload),
+        nested_unknown("extraction_meta")["zz_nested"]
+    );
+    let read = store.get_chunk("c-backfill").expect("read").expect("chunk");
+    assert_eq!(read.content, "legacy row");
+    assert_eq!(read.extra.len(), 4);
+    assert_nested_extra(&read);
+}
+
+#[test]
+fn reserved_envelope_key_is_refused_on_encrypted_store() {
+    let tmp = TempDir::new().expect("tempdir");
+    let store = encrypted_store(tmp.path());
+    let mut chunk = plain_chunk("c-reserved");
+    chunk
+        .extra
+        .insert("encrypted_payload".to_string(), json!([1, 2, 3]));
+    assert!(store.store_chunk(&chunk).is_err());
+    assert!(store.get(b"chunk:L0:c-reserved").expect("get").is_none());
+}
+
+#[test]
+fn top_level_and_nested_unknown_fields_survive_encrypted_rewrite() {
+    let tmp = TempDir::new().expect("tempdir");
+    let store = encrypted_store(tmp.path());
+    let mut chunk = nested_chunk("c-both");
+    if let (Some(meta), Value::Object(map)) = (
+        chunk.extraction_meta.as_mut(),
+        nested_unknown("extraction_meta"),
+    ) {
+        meta.extra = map;
+    }
+    store_with_ancestor(&store, &chunk);
+    let key = b"chunk:L0:c-both";
+    let row = store.get(key).expect("get").expect("row");
+    let foreign = row_with_unknown_fields(&row_with_nested_unknown_fields(&row));
+    store.put(key, &foreign).expect("put foreign row");
+
+    store
+        .increment_access_count("c-both")
+        .expect("read-modify-write");
+
+    let rewritten = store.get(key).expect("get").expect("row");
+    assert_unknown_fields_kept(&rewritten);
+    assert_nested_kept(&rewritten, &["fragment", "source"]);
+    let (_, payload) = split_encrypted_row(&store, &rewritten);
+    assert_eq!(
+        payload_meta_unknown(&payload),
+        nested_unknown("extraction_meta")["zz_nested"]
+    );
+    let read = store.get_chunk("c-both").expect("read").expect("chunk");
+    assert_eq!(read.access_count, 1, "the mutation landed");
+    assert_eq!(read.extra.len(), 4);
+    assert_nested_extra(&read);
+}
+
+#[test]
+fn positional_array_form_is_no_longer_accepted() {
+    use crate::fragments::FragmentMeta;
+    use crate::source_tag::SourceTag;
+    // The engine never wrote these structs as JSON arrays; with a flattened
+    // map serde accepts only the object form.
+    assert!(serde_json::from_str::<SourceTag>(r#"["mcp", null, null]"#).is_err());
+    assert!(serde_json::from_str::<FragmentMeta>(r#"["src", 0, 10, 2, null, null]"#).is_err());
+}
