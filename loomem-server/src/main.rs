@@ -25,10 +25,10 @@ async fn main() -> Result<()> {
     // then exits — no listener, no workers. Run with the server stopped.
     // The startup checks and the store open are the server's own.
     if std::env::args().any(|a| a == "--reembed") {
-        return server::reembed(server::ServerOptions::new(config)).await;
+        return server::reembed(config).await;
     }
 
-    server::run(server::ServerOptions::new(config)).await
+    server::run(config).await
 }
 
 /// Initialize tracing. Sink is **stdout** (12-factor); centralization (shipping

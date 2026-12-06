@@ -148,7 +148,6 @@ async fn default_mcp_tools_list_matches_snapshot() {
 #[tokio::test]
 async fn build_router_matches_route_snapshot() {
     let (_, state) = make_test_app();
-    let opts = crate::server::ServerOptions::new(state.config.clone());
-    let app = crate::server::build_router(state, &opts).expect("build_router");
+    let app = crate::server::build_router(state).expect("build_router");
     assert_snapshot("default_routes.txt", ROUTES_SNAPSHOT, &route_table(&app));
 }

@@ -22,23 +22,6 @@ use std::sync::Arc;
 use tower_http::trace::TraceLayer;
 use tracing::info;
 
-/// Everything the server needs to start. Construct with
-/// [`ServerOptions::new`]; the struct is `#[non_exhaustive]` so later options
-/// are not a breaking change.
-#[non_exhaustive]
-pub struct ServerOptions {
-    /// Loaded configuration (`config.toml`).
-    pub config: Config,
-}
-
-impl ServerOptions {
-    /// Options with the given configuration and every other option at its
-    /// default.
-    pub fn new(config: Config) -> Self {
-        Self { config }
-    }
-}
-
 /// Build the HTTP router of the server: every route, the auth and
 /// rate-limit layers, the OAuth endpoints, the SPA fallback and request
 /// tracing, bound to `state`.
@@ -46,9 +29,9 @@ impl ServerOptions {
 /// Resolves the admin token from the environment and applies the network
 /// auth policy (a non-loopback host without a token refuses to start unless
 /// `LOOMEM_ALLOW_UNAUTH=1`). Spawns the OAuth cleanup task, so it must run
-/// inside a Tokio runtime. `opts` must be the options `state` was built from.
-pub(crate) fn build_router(state: Arc<AppState>, opts: &ServerOptions) -> Result<Router> {
-    let config = &opts.config;
+/// inside a Tokio runtime. Reads the configuration from `state.config`.
+pub(crate) fn build_router(state: Arc<AppState>) -> Result<Router> {
+    let config = &state.config;
     let admin_token = policy::resolve_admin_token(config);
 
     // Audit 2026-07-01 item 1: refuse an unauthenticated non-loopback bind
@@ -91,10 +74,10 @@ pub(crate) fn build_router(state: Arc<AppState>, opts: &ServerOptions) -> Result
 
 /// Run the server until a shutdown signal: build the state and the router,
 /// serve, then stop the scheduler and flush the intent log.
-pub async fn run(opts: ServerOptions) -> Result<()> {
-    let built: BuiltState = build_state(&opts).await?;
-    let app = build_router(built.state.clone(), &opts)?;
-    serve(app, &opts).await?;
+pub async fn run(config: Config) -> Result<()> {
+    let built: BuiltState = build_state(&config).await?;
+    let app = build_router(built.state.clone())?;
+    serve(app, &config).await?;
     built.shutdown().await;
 
     info!("Loomem shutdown complete");
@@ -106,7 +89,7 @@ pub async fn run(opts: ServerOptions) -> Result<()> {
 /// checks, open the store and recompute every vector with the configured
 /// provider, then return. No listener and no workers start; run it with the
 /// server stopped.
-pub async fn reembed(opts: ServerOptions) -> Result<()> {
-    let store = state::open_store(&opts.config).await?;
-    maintenance::run_reembed(&opts.config, &store).await
+pub async fn reembed(config: Config) -> Result<()> {
+    let store = state::open_store(&config).await?;
+    maintenance::run_reembed(&config, &store).await
 }

@@ -1,8 +1,8 @@
 //! Listener, request plumbing and graceful shutdown of the HTTP server.
 
-use super::ServerOptions;
 use anyhow::{Context, Result};
 use axum::Router;
+use loomem_core::Config;
 use tokio::net::TcpListener;
 use tracing::info;
 
@@ -11,8 +11,7 @@ use tracing::info;
 ///
 /// Wraps the router so `POST /` is served as `POST /mcp` and every request
 /// carries `ConnectInfo<SocketAddr>`.
-pub(crate) async fn serve(app: Router, opts: &ServerOptions) -> Result<()> {
-    let config = &opts.config;
+pub(crate) async fn serve(app: Router, config: &Config) -> Result<()> {
     // Setup graceful shutdown
     let signals_task = tokio::spawn(shutdown_signal());
 

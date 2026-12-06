@@ -1,7 +1,7 @@
 //! Engine state construction: storage, indexes, background workers, the
 //! scheduler and the shared [`AppState`].
 
-use super::{policy, ServerOptions};
+use super::policy;
 use crate::{deferred, entity_worker, evaluation_clock, handlers, local_embedding, maintenance};
 use crate::{mcp, rate_limiter, resource_guards, AppState};
 use anyhow::{Context, Result};
@@ -89,8 +89,7 @@ impl BuiltState {
 
 /// Build the engine state: open and check storage, start the background
 /// workers and (when enabled) the scheduler, and assemble [`AppState`].
-pub(crate) async fn build_state(opts: &ServerOptions) -> Result<BuiltState> {
-    let config = &opts.config;
+pub(crate) async fn build_state(config: &Config) -> Result<BuiltState> {
     let store = open_store(config).await?;
     let storage = open_storage(config, store)?;
     let (parts, cost_tracker) = open_components(config, storage)?;
