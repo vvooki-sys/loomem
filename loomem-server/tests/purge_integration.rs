@@ -2,7 +2,7 @@
 //! `OpType::PurgeChunk` replay.
 //!
 //! Storage-level E2E for the GDPR Art 17 fast-path endpoint. HTTP RBAC matrix
-//! is covered by `loomem-server/src/main.rs` tests (admin paths) and
+//! is covered by `loomem-server/src/tests/` (admin paths) and
 //! `loomem-server/src/handlers/purge.rs` tests (synthetic AuthContext for
 //! non-admin + helper cascade). These tests guarantee that the cascade
 //! semantics match across every retrieval surface (store + embedding +
@@ -237,7 +237,7 @@ async fn intent_log_recover_purge_chunk_converges_on_uncommitted_entry() {
     }
 
     // "Boot" path: reopen the WAL and call recover() against the same store +
-    // a fresh tantivy handle (matches loomem-server/src/main.rs:210 startup).
+    // a fresh tantivy handle (matches the startup in loomem-server/src/server/state.rs).
     let mut log_boot = IntentLog::open(wal_dir, &wal_cfg).unwrap();
     let pending_before = log_boot.scan_pending().unwrap();
     assert_eq!(

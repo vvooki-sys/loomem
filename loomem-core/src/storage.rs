@@ -1208,7 +1208,7 @@ impl RocksDbStore {
         // `NoopProvider` while the process is configured for encryption at
         // rest) — its counts are encrypted rows read without a key, not
         // corruption. Dead path after the /159 boot-order fix in
-        // loomem-server `main.rs`; kept as a guard against future init-order
+        // loomem-server `server/state.rs`; kept as a guard against future init-order
         // regressions.
         if self.at_rest_key_present && !self.encryption.is_enabled() {
             warn!(

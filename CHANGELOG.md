@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   constructor assembles `AppState` for the server and the hosted engine.
   No behaviour change: snapshot tests pin the route table and the MCP
   `tools/list` result.
+  The startup log lines keep their text and level, but their `target` is now
+  under `loomem_server::server::…` instead of `loomem_server`; prefix filters
+  such as `loomem_server=…` still match.
 
 ### Fixed
 

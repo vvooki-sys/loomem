@@ -3,7 +3,7 @@
 //! guard refactors of the server wiring: a route or tool that appears,
 //! disappears or changes method shows up as a snapshot diff.
 //!
-//! Included from `main.rs` `mod tests` via `#[path]`, so `super::*` is that
+//! Included from `src/tests/mod.rs` via `#[path]`, so `super::*` is that
 //! module (`make_test_app`, the axum/http imports).
 //!
 //! To regenerate after an intended change, run the tests with
@@ -143,7 +143,7 @@ async fn default_mcp_tools_list_matches_snapshot() {
     assert_snapshot("default_mcp_tools.json", MCP_TOOLS_SNAPSHOT, &actual);
 }
 
-/// The public builder used by the stock binary and by embedding binaries
+/// The builder the stock server binary uses (`server::build_router`)
 /// registers the same routes as the test fixture.
 #[tokio::test]
 async fn build_router_matches_route_snapshot() {
