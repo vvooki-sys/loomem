@@ -1636,6 +1636,10 @@ mod tests {
     #[path = "dream_schedule_http_tests.rs"]
     mod dream_schedule_http;
 
+    // Route-table and MCP tools/list snapshots of the default server.
+    #[path = "server_surface_tests.rs"]
+    mod server_surface;
+
     // ── Bench HTTP handler tests (cycle/128) ─────────────────────────
 
     /// AC2 #1: admin request to POST /v1/admin/bench/run returns 200 with task_id + started_at.
