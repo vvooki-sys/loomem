@@ -2691,6 +2691,7 @@ mod api_get_memory_handler_tests {
                 original_content: None,
                 topic: None,
                 attributed_to: None,
+                extra: Default::default(),
             }),
             deleted_at: None,
             trust_level: None,

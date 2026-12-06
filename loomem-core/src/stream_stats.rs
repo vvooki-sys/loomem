@@ -819,6 +819,7 @@ mod tests {
             original_content: None,
             topic: None,
             attributed_to: attributed.map(str::to_string),
+            extra: Default::default(),
         }
     }
 

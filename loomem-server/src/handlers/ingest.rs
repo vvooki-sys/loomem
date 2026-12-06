@@ -495,6 +495,7 @@ pub async fn store_handler(
             agent: agent.clone(),
             session: payload.source_session.clone(),
             channel: payload.source_channel.clone(),
+            extra: Default::default(),
         })
     } else {
         payload

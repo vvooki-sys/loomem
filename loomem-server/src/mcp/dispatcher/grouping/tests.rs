@@ -44,6 +44,7 @@ fn chunk(id: &str, content: &str, session: Option<&str>, ts: i64) -> Chunk {
         agent: "api".into(),
         session: Some(s.into()),
         channel: None,
+        extra: Default::default(),
     });
     c
 }
@@ -128,6 +129,7 @@ fn session_key_prefers_fragment_source_then_session_then_day() {
         turn_index: 0,
         role: None,
         conversation_date: None,
+        extra: Default::default(),
     });
     assert_eq!(key(Some(&c), "2024-01-01"), Some("session: src-9".into()));
 

@@ -116,6 +116,12 @@ pub struct ExtractionMeta {
     /// deserializing unchanged).
     #[serde(default)]
     pub attributed_to: Option<String>,
+    /// Fields this binary does not know, kept verbatim so a read-modify-write
+    /// never drops what a newer release wrote (see `Chunk::extra`). Empty for
+    /// metadata this binary builds itself, and then not serialized, so such
+    /// rows stay byte-identical. Must stay the last field.
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl ExtractionMeta {
@@ -1812,6 +1818,7 @@ mod tests {
             original_content: None,
             topic: None,
             attributed_to: None,
+            extra: Default::default(),
         }
     }
 
@@ -2440,6 +2447,7 @@ mod tests {
             original_content: None,
             topic: None,
             attributed_to: None,
+            extra: Default::default(),
         });
         store.store_chunk(&chunk).expect("store_chunk");
 
@@ -2545,6 +2553,7 @@ mod tests {
             original_content: None,
             topic: None,
             attributed_to: None,
+            extra: Default::default(),
         });
         store.store_chunk(&chunk).expect("store_chunk");
 

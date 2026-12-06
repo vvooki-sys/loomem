@@ -399,6 +399,7 @@ async fn store_extraction_meta(
         topic: None,
         // Date-probe path does not carry per-statement speaker attribution.
         attributed_to: None,
+        extra: Default::default(),
     };
     (meta, valid_from_ts)
 }

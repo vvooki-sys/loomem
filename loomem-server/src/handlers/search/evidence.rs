@@ -424,6 +424,7 @@ mod tests {
                 original_content: None,
                 topic: None,
                 attributed_to: None,
+                extra: Default::default(),
             });
             state.store.store_chunk(&chunk).unwrap();
         }

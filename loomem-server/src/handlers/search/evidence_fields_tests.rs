@@ -32,6 +32,7 @@ async fn seed(state: &Arc<AppState>) {
         turn_index: 2,
         role: Some("user".into()),
         conversation_date: Some("2023-03-19".into()),
+        extra: Default::default(),
     });
     state.store.store_chunk(&chunk).unwrap();
 }

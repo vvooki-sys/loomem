@@ -785,6 +785,7 @@ fn event_date_chunk(id: &str, stream: &str, event_date: &str) -> loomem_core::st
         original_content: None,
         topic: None,
         attributed_to: None,
+        extra: Default::default(),
     });
     chunk
 }

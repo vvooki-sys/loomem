@@ -100,6 +100,7 @@ pub(super) fn run(
                 turn_index: 0,
                 role: None,
                 conversation_date: None,
+                extra: Default::default(),
             });
             state.store.store_chunk(&chunk).unwrap();
             result.content = content;

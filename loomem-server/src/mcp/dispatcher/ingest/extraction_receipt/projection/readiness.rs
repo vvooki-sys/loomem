@@ -11,6 +11,12 @@ impl ExpectedFact {
             serde_json::to_value(&expected)? == value,
             "noncanonical fact projection"
         );
+        // The nested persisted structs keep unknown fields in `extra`, so the
+        // round trip above lets them through; the receipt still refuses them.
+        ensure!(
+            expected.nested_unknown_fields_empty(),
+            "noncanonical fact projection"
+        );
         ensure!(
             expected.valid_identity(source_id, date),
             "invalid fact provenance"
@@ -32,6 +38,17 @@ impl ExpectedFact {
             (Ok(expected), Ok(actual)) => expected == actual,
             _ => false,
         }
+    }
+
+    fn nested_unknown_fields_empty(&self) -> bool {
+        self.extraction_meta
+            .as_ref()
+            .is_none_or(|meta| meta.extra.is_empty())
+            && self.source.as_ref().is_none_or(|tag| tag.extra.is_empty())
+            && self
+                .fragment
+                .as_ref()
+                .is_none_or(|fragment| fragment.extra.is_empty())
     }
 
     fn valid_identity(&self, source_id: &str, date: Option<&str>) -> bool {

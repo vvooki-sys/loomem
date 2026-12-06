@@ -59,17 +59,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `llm_failures_recent`. With `fallback_to_regex = false` the error goes to
   consolidation as before, with one WARN line.
 - Rewriting a chunk no longer drops fields this binary does not know.
-  Unknown top-level chunk fields were ignored on read, so any
-  read-modify-write (the access count bumped on retrieval, a boost,
-  consolidation) silently deleted data that a newer release, a fork or an
-  embedding binary had written, for example after a rollback. `Chunk` now
-  keeps them in `extra` (`#[serde(flatten)]`, a JSON map) and writes them
-  back unchanged, on the plaintext and the encrypted path. A chunk without
+  Unknown chunk fields were ignored on read, so any read-modify-write (the
+  access count bumped on retrieval, a boost, consolidation) silently
+  deleted data that a newer release, a fork or an embedding binary had
+  written, for example after a rollback. `Chunk` and the structs nested in
+  a chunk row (`ExtractionMeta`, `FragmentMeta`, `SourceTag`) now keep them
+  in a new public field `extra` (`#[serde(flatten)]`, a JSON map) and write
+  them back unchanged, on the plaintext and the encrypted path (where
+  `extraction_meta` lives inside the encrypted payload). A row without
   unknown fields serializes byte-identically, and legacy rows decode as
-  before. `extra` is a new public field, so code that builds `Chunk` with a
-  struct literal must add `extra: Default::default()`. A chunk whose
-  unknown fields contain the reserved envelope key `encrypted_payload` is
-  refused on write instead of being stored.
+  before, including the legacy string form of `source`. Code that builds
+  any of these four structs with a struct literal must add
+  `extra: Default::default()`. Two `SourceTag`s that differ only in unknown
+  fields no longer compare equal. A chunk whose unknown fields contain the
+  reserved envelope key `encrypted_payload` is refused on write instead of
+  being stored. The evaluation ingest-readiness receipt still rejects
+  unknown fields inside its nested objects.
 
 ## [0.6.0] - 2026-12-01
 

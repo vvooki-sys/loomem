@@ -146,3 +146,172 @@ fn reserved_envelope_key_in_unknown_fields_is_refused() {
     assert!(store.store_chunk(&chunk).is_err());
     assert!(store.get(b"chunk:L0:c-reserved").expect("get").is_none());
 }
+
+// ── Unknown fields inside the structs nested in a chunk row ──
+// `ExtractionMeta`, `FragmentMeta` and `SourceTag` keep their own unknown
+// fields the same way, so a newer release can extend them too.
+
+const NESTED: [&str; 3] = ["extraction_meta", "fragment", "source"];
+
+fn nested_unknown(owner: &str) -> Value {
+    json!({ "zz_nested": { "owner": owner, "values": [1, "two", null] } })
+}
+
+/// Insert one unknown key into each nested object of a row that has it.
+fn row_with_nested_unknown_fields(row: &[u8]) -> Vec<u8> {
+    let mut value: Value = serde_json::from_slice(row).expect("row json");
+    for owner in NESTED {
+        if let Some(inner) = value.get_mut(owner).and_then(Value::as_object_mut) {
+            inner.insert(
+                "zz_nested".to_string(),
+                nested_unknown(owner)["zz_nested"].clone(),
+            );
+        }
+    }
+    serde_json::to_vec(&value).expect("row bytes")
+}
+
+fn assert_nested_kept(row: &[u8], owners: &[&str]) {
+    let value: Value = serde_json::from_slice(row).expect("row json");
+    for owner in owners {
+        assert_eq!(
+            value[*owner]["zz_nested"],
+            nested_unknown(owner)["zz_nested"],
+            "unknown field inside `{owner}` must survive the rewrite"
+        );
+    }
+}
+
+fn assert_nested_extra(chunk: &Chunk) {
+    let expected = nested_unknown("extraction_meta");
+    let meta = chunk.extraction_meta.as_ref().expect("extraction_meta");
+    assert_eq!(Value::Object(meta.extra.clone()), expected);
+    let fragment = chunk.fragment.as_ref().expect("fragment");
+    assert_eq!(
+        Value::Object(fragment.extra.clone()),
+        nested_unknown("fragment")
+    );
+    let source = chunk.source.as_ref().expect("source");
+    assert_eq!(
+        Value::Object(source.extra.clone()),
+        nested_unknown("source")
+    );
+}
+
+/// Store the golden's lineage parent (`extracted_from`) in the same stream,
+/// then `chunk`.
+fn store_with_ancestor(store: &RocksDbStore, chunk: &Chunk) {
+    store
+        .store_chunk(&plain_chunk("conversation"))
+        .expect("store ancestor");
+    store.store_chunk(chunk).expect("store");
+}
+
+/// A level-0 chunk carrying all three nested structs, taken from the golden.
+fn nested_chunk(id: &str) -> Chunk {
+    let full: Chunk = serde_json::from_str(FULL_GOLDEN).expect("decode full");
+    let mut chunk = plain_chunk(id);
+    chunk.extraction_meta = full.extraction_meta;
+    chunk.fragment = full.fragment;
+    chunk.source = full.source;
+    chunk
+}
+
+#[test]
+fn nested_unknown_fields_round_trip_through_serde() {
+    let row = row_with_nested_unknown_fields(FULL_GOLDEN.as_bytes());
+    let chunk: Chunk = serde_json::from_slice(&row).expect("decode");
+    assert!(chunk.extra.is_empty(), "nested keys stay nested");
+    assert_nested_extra(&chunk);
+    let meta = chunk.extraction_meta.as_ref().expect("meta");
+    assert_eq!(meta.topic.as_deref(), Some("habits"), "known fields decode");
+    let encoded = serde_json::to_vec(&chunk).expect("encode");
+    assert_nested_kept(&encoded, &NESTED);
+}
+
+#[test]
+fn source_tag_legacy_null_and_equality_unchanged() {
+    use crate::source_tag::SourceTag;
+    let decode = |source: &str| -> Option<SourceTag> {
+        let row = LEGACY_ROW.replace(r#""source":"mcp""#, &format!(r#""source":{source}"#));
+        serde_json::from_str::<Chunk>(&row).expect("decode").source
+    };
+    assert_eq!(decode(r#""mcp""#), Some(SourceTag::from_agent("mcp")));
+    assert_eq!(decode("null"), None);
+    assert_eq!(decode(r#""""#), None);
+    assert_eq!(
+        decode(r#"{"agent":"mcp"}"#),
+        Some(SourceTag::from_agent("mcp"))
+    );
+    let tagged = decode(r#"{"agent":"mcp","zz":1}"#).expect("tag");
+    assert_eq!(tagged.extra.get("zz"), Some(&json!(1)));
+    assert_ne!(tagged, SourceTag::from_agent("mcp"), "unknown fields count");
+    let row = LEGACY_ROW.replace(r#""source":"mcp""#, r#""source":{"zz":1}"#);
+    assert!(
+        serde_json::from_str::<Chunk>(&row).is_err(),
+        "an object without `agent` is still rejected"
+    );
+}
+
+#[test]
+fn nested_unknown_fields_survive_access_count_rewrite_plaintext() {
+    let tmp = TempDir::new().expect("tempdir");
+    let store = RocksDbStore::open(tmp.path(), &config()).expect("open");
+    store_with_ancestor(&store, &nested_chunk("c-nested"));
+    let key = b"chunk:L0:c-nested";
+    let row = store.get(key).expect("get").expect("row");
+    store
+        .put(key, &row_with_nested_unknown_fields(&row))
+        .expect("put foreign row");
+
+    store
+        .increment_access_count("c-nested")
+        .expect("read-modify-write");
+
+    assert_nested_kept(&store.get(key).expect("get").expect("row"), &NESTED);
+    let read = store.get_chunk("c-nested").expect("read").expect("chunk");
+    assert_eq!(read.access_count, 1, "the mutation landed");
+    assert_nested_extra(&read);
+}
+
+#[test]
+fn nested_unknown_fields_survive_access_count_rewrite_encrypted() {
+    let tmp = TempDir::new().expect("tempdir");
+    let store = RocksDbStore::open(tmp.path(), &config()).expect("open");
+    let provider = Arc::new(MasterKeyEnvProvider::new([7u8; 32], store.db_arc()));
+    let store = store.with_encryption_provider(provider);
+    // `extraction_meta` lives inside the encrypted payload, so the foreign
+    // field is written the way a newer writer would: through the payload.
+    let mut chunk = nested_chunk("c-nested");
+    let meta = chunk.extraction_meta.as_mut().expect("meta");
+    meta.extra = match nested_unknown("extraction_meta") {
+        Value::Object(map) => map,
+        _ => unreachable!(),
+    };
+    store_with_ancestor(&store, &chunk);
+    let key = b"chunk:L0:c-nested";
+    let row = store.get(key).expect("get").expect("row");
+    let envelope: Value = serde_json::from_slice(&row).expect("json");
+    assert_eq!(
+        envelope["extraction_meta"],
+        Value::Null,
+        "meta is encrypted"
+    );
+    // `fragment` and `source` stay in the plaintext envelope.
+    store
+        .put(key, &row_with_nested_unknown_fields(&row))
+        .expect("put foreign row");
+
+    store
+        .increment_access_count("c-nested")
+        .expect("read-modify-write");
+
+    let rewritten = store.get(key).expect("get").expect("row");
+    assert_nested_kept(&rewritten, &["fragment", "source"]);
+    let envelope: Value = serde_json::from_slice(&rewritten).expect("json");
+    assert_eq!(envelope["extraction_meta"], Value::Null, "still encrypted");
+    assert!(envelope.get("encrypted_payload").is_some());
+    let read = store.get_chunk("c-nested").expect("read").expect("chunk");
+    assert_eq!(read.access_count, 1, "the mutation landed");
+    assert_nested_extra(&read);
+}
