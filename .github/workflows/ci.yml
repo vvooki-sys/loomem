@@ -62,7 +62,8 @@ jobs:
       - name: cargo check
         run: cargo check --workspace
 
-      # --bins: loomem-server keeps its unit tests in the binary ([lib] test = false).
+      # --lib runs the library unit tests (loomem-core, loomem-server); --bins runs
+      # the unit tests of the binary-only crates (loomem-cli, loomem-migrate).
       - name: cargo test (lib + bin unit tests, no integration)
         run: cargo test --workspace --lib --bins
 
