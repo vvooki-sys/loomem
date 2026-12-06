@@ -44,9 +44,9 @@ use serde_json::{json, Value};
 const ROUTES_SNAPSHOT: &str = include_str!("snapshots/default_routes.txt");
 
 /// The caller's own stream and a stream it has no membership on.
-const OWN: &str = "__user_owner_a__";
+pub(super) const OWN: &str = "__user_owner_a__";
 const FOREIGN: &str = "__user_other_b__";
-const OWN_ID: &str = "authz-own-chunk";
+pub(super) const OWN_ID: &str = "authz-own-chunk";
 const FOREIGN_ID: &str = "authz-foreign-chunk";
 /// Content of the foreign chunks; must never appear in a response.
 const FOREIGN_MARKER: &str = "foreign-marker-q7z3";
@@ -58,7 +58,7 @@ const QUERY: &str = "zebracommon";
 
 /// What a non-admin caller gets from a route.
 #[derive(Clone, Copy, Debug)]
-enum Expect {
+pub(super) enum Expect {
     /// Refused with 403 Forbidden.
     Forbidden,
     /// Refused with the status and message this handler already used for a
@@ -71,11 +71,11 @@ enum Expect {
     Public(&'static str),
 }
 
-struct Case {
-    route: &'static str,
-    uri: String,
-    body: Option<Value>,
-    expect: Expect,
+pub(super) struct Case {
+    pub(super) route: &'static str,
+    pub(super) uri: String,
+    pub(super) body: Option<Value>,
+    pub(super) expect: Expect,
 }
 
 fn case(route: &'static str, uri: &str, body: Option<Value>, expect: Expect) -> Case {
@@ -89,7 +89,7 @@ fn case(route: &'static str, uri: &str, body: Option<Value>, expect: Expect) -> 
 
 /// One decision per line of `snapshots/default_routes.txt`. Requests name
 /// the foreign stream or the foreign chunk wherever the route takes one.
-fn route_cases() -> Vec<Case> {
+pub(super) fn route_cases() -> Vec<Case> {
     use Expect::{Allowed, Forbidden, Public, Refused};
     let f = FOREIGN;
     let fid = FOREIGN_ID;
@@ -180,7 +180,7 @@ fn route_cases() -> Vec<Case> {
 /// More requests to routes of [`route_cases`]: scope variants, the stream
 /// a route actually retrieves from, and own-stream retrieval over an index
 /// that holds foreign and shared chunks.
-fn variant_cases() -> Vec<Case> {
+pub(super) fn variant_cases() -> Vec<Case> {
     use Expect::{Allowed, Forbidden, Refused};
     let f = FOREIGN;
     vec![
@@ -262,7 +262,7 @@ fn ctx(stream: &str, role: UserRole, scope: KeyScope, extra: &[&str]) -> AuthCon
 }
 
 /// The non-admin caller of most tests: own stream, Writer, private key.
-fn non_admin_ctx() -> AuthContext {
+pub(super) fn non_admin_ctx() -> AuthContext {
     ctx(OWN, UserRole::Writer, KeyScope::Private, &[])
 }
 
@@ -287,7 +287,7 @@ async fn store_retrievable(admin: &axum::Router, stream: &str, content: &str) {
 /// The protected routes with `auth` attached and no bearer middleware, the
 /// admin router over the same state, and a store holding chunks in the
 /// caller's stream, a foreign stream and the shared stream.
-async fn app_for(auth: AuthContext) -> (axum::Router, axum::Router, Arc<AppState>) {
+pub(super) async fn app_for(auth: AuthContext) -> (axum::Router, axum::Router, Arc<AppState>) {
     let mut config = test_config();
     config.namespaces.insert("own".into(), OWN.into());
     config.namespaces.insert("foreign".into(), FOREIGN.into());
@@ -338,7 +338,7 @@ fn request(route: &str, uri: &str, body: Option<&Value>, token: Option<&str>) ->
     builder.body(body).expect("request")
 }
 
-fn foreign_chunk_json(state: &AppState) -> Value {
+pub(super) fn foreign_chunk_json(state: &AppState) -> Value {
     let chunk = state
         .store
         .get_chunk(FOREIGN_ID)
@@ -349,7 +349,7 @@ fn foreign_chunk_json(state: &AppState) -> Value {
 
 /// Check one request against its expectation; returns a failure line or
 /// `None`.
-async fn check_case(app: &axum::Router, c: &Case) -> Option<String> {
+pub(super) async fn check_case(app: &axum::Router, c: &Case) -> Option<String> {
     let req = request(c.route, &c.uri, c.body.as_ref(), None);
     let (status, body) = send(app.clone(), req).await;
     let text = String::from_utf8_lossy(&body);
@@ -794,4 +794,4 @@ mod unreadable;
 
 // Shared-scope role rules for five callers over every route and tool.
 #[path = "route_authority_roles_tests.rs"]
-mod roles;
+pub(super) mod roles;

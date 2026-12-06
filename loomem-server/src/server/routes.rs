@@ -1,6 +1,7 @@
 //! Route table of the server: protected API routes with their auth and
 //! rate-limit layers, the public health and OAuth routes, and the SPA
-//! fallback.
+//! fallback. One table serves both auth modes; only the auth layer and the
+//! presence of the OAuth routes differ.
 
 #[cfg(feature = "evaluation")]
 use crate::evaluation_readiness;
@@ -12,16 +13,30 @@ use axum::{
 };
 use std::sync::Arc;
 
+/// How the protected routes authenticate a request.
+pub(crate) enum RouteAuth {
+    /// The built-in single API key (`Authorization: Bearer`), plus the OAuth
+    /// endpoints that hand that key to remote MCP clients.
+    BearerToken {
+        auth_config: auth::AuthConfig,
+        oauth_state: Arc<oauth::OAuthState>,
+    },
+    /// The host application authenticates upstream and attaches an
+    /// [`auth::AuthContext`] to the request; a request without one gets 401.
+    /// No OAuth endpoints are mounted.
+    External,
+}
+
 /// Dependencies for `build_routes()`. Kept in a struct so the function stays
 /// within the ≤6 argument limit while the auth and OAuth states are
 /// available to the route-layer closures.
 pub(crate) struct RouteParams {
-    pub(crate) auth_config: auth::AuthConfig,
-    pub(crate) oauth_state: Arc<oauth::OAuthState>,
+    pub(crate) auth: RouteAuth,
     pub(crate) rate_limiter: Arc<rate_limiter::RateLimiter>,
 }
 
-/// Assemble the production axum `Router` from all three route groups.
+/// Assemble the production axum `Router` of the stock binary: the API
+/// routes of [`api_routes`] plus the embedded dashboard SPA as fallback.
 ///
 /// Returns the router **before** `TraceLayer` and `.with_state(state)` are
 /// applied — those are added by [`super::build_router`]. Extracting this function allows the
@@ -29,10 +44,7 @@ pub(crate) struct RouteParams {
 /// path, catching axum-0.8 path-validation panics (the cycle/66 bug class)
 /// before any deploy reaches production.
 pub(crate) fn build_routes(p: RouteParams) -> Router<Arc<AppState>> {
-    Router::new()
-        .merge(protected_routes(&p))
-        .route("/health", get(handlers::health_handler))
-        .merge(oauth_routes_internal(&p))
+    api_routes(p)
         // Embedded dashboard SPA. Registered as the fallback OUTSIDE the
         // protected router so the login screen loads without a token — the
         // SPA is static; every data call it makes goes through the
@@ -41,12 +53,26 @@ pub(crate) fn build_routes(p: RouteParams) -> Router<Arc<AppState>> {
         .fallback(spa::spa_fallback)
 }
 
+/// Every API and MCP route with its layers, without a fallback: the
+/// protected routes, `/health` and (in the Bearer mode) the OAuth routes.
+pub(crate) fn api_routes(p: RouteParams) -> Router<Arc<AppState>> {
+    let routes = Router::new()
+        .merge(protected_routes(&p))
+        .route("/health", get(handlers::health_handler));
+    match &p.auth {
+        RouteAuth::BearerToken { oauth_state, .. } => {
+            routes.merge(oauth_routes_internal(oauth_state.clone()))
+        }
+        RouteAuth::External => routes,
+    }
+}
+
 /// All auth-protected routes plus their middleware layers.
 fn protected_routes(p: &RouteParams) -> Router<Arc<AppState>> {
     let routes = protected_route_table();
     #[cfg(feature = "evaluation")]
-    let routes = routes.merge(evaluation_readiness::routes(&p.auth_config));
-    routes
+    let routes = routes.merge(evaluation_readiness_routes(&p.auth));
+    let routes = routes
         // Audit 2026-07-01 item 3: per-stream rate limiting. Registered
         // BEFORE the auth layer — axum runs the last-added route_layer
         // outermost, so auth executes first and this layer can read the
@@ -56,16 +82,38 @@ fn protected_routes(p: &RouteParams) -> Router<Arc<AppState>> {
             middleware::from_fn(move |req: axum::extract::Request, next: middleware::Next| {
                 rate_limiter::rate_limit_middleware(limiter.clone(), req, next)
             })
-        })
-        .route_layer({
-            let ac = p.auth_config.clone();
+        });
+    with_auth_layer(routes, &p.auth)
+}
+
+/// Add the auth layer of the chosen mode to the protected routes. It is the
+/// last `route_layer`, so it runs before the rate limiter, which reads the
+/// `AuthContext` this layer inserts (Bearer) or requires (External).
+fn with_auth_layer(routes: Router<Arc<AppState>>, auth: &RouteAuth) -> Router<Arc<AppState>> {
+    match auth {
+        RouteAuth::BearerToken { auth_config, .. } => routes.route_layer({
+            let ac = auth_config.clone();
             middleware::from_fn(
                 move |mut req: axum::extract::Request, next: middleware::Next| {
                     req.extensions_mut().insert(ac.clone());
                     auth::auth_middleware(req, next)
                 },
             )
-        })
+        }),
+        RouteAuth::External => {
+            routes.route_layer(middleware::from_fn(auth::require_auth_context_middleware))
+        }
+    }
+}
+
+/// The evaluation readiness routes mount only with a configured admin token,
+/// so they are absent in the External mode, which has none.
+#[cfg(feature = "evaluation")]
+fn evaluation_readiness_routes(auth: &RouteAuth) -> Router<Arc<AppState>> {
+    match auth {
+        RouteAuth::BearerToken { auth_config, .. } => evaluation_readiness::routes(auth_config),
+        RouteAuth::External => Router::new(),
+    }
 }
 
 /// The auth-protected routes without their middleware layers. Only
@@ -285,7 +333,7 @@ pub(crate) fn protected_route_table() -> Router<Arc<AppState>> {
 }
 
 /// OAuth 2.0 well-known + token endpoints (unauthenticated, own state).
-fn oauth_routes_internal(p: &RouteParams) -> Router<Arc<AppState>> {
+fn oauth_routes_internal(oauth_state: Arc<oauth::OAuthState>) -> Router<Arc<AppState>> {
     Router::new()
         .route(
             "/.well-known/oauth-protected-resource",
@@ -301,5 +349,5 @@ fn oauth_routes_internal(p: &RouteParams) -> Router<Arc<AppState>> {
             get(oauth::authorize_page).post(oauth::authorize_submit),
         )
         .route("/oauth/token", post(oauth::token))
-        .with_state(p.oauth_state.clone())
+        .with_state(oauth_state)
 }

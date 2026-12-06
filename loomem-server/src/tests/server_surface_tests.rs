@@ -151,3 +151,52 @@ async fn build_router_matches_route_snapshot() {
     let app = crate::server::build_router(state).expect("build_router");
     assert_snapshot("default_routes.txt", ROUTES_SNAPSHOT, &route_table(&app));
 }
+
+/// The stock router and `api_router(…, BearerToken)` register the same
+/// routes with the same Bearer auth and differ in the fallback: the stock
+/// router answers a path outside the API with the SPA fallback,
+/// `api_router` with a bare 404.
+#[tokio::test]
+async fn stock_and_bearer_api_router_share_routes_and_auth_but_not_fallback() {
+    use crate::server::{api_router, AuthMode};
+    // The token comes from a variable cargo sets for every test process, so
+    // the test changes no environment.
+    let mut config = test_config();
+    config.server.auth_token_env = "CARGO_PKG_NAME".to_string();
+    let token = env!("CARGO_PKG_NAME");
+    let (_, state) = make_test_app_cfg(config);
+    let stock = crate::server::build_router(state.clone()).expect("build_router");
+    let api = api_router(state, AuthMode::BearerToken).expect("api_router");
+    for router in [&stock, &api] {
+        let whoami = |token: Option<&str>| {
+            let mut req = Request::builder().uri("/v1/whoami");
+            if let Some(t) = token {
+                req = req.header(header::AUTHORIZATION, format!("Bearer {t}"));
+            }
+            req.body(Body::empty()).expect("request")
+        };
+        let (status, _) = send(router.clone(), whoami(None)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let (status, _) = send(router.clone(), whoami(Some(token))).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    assert_eq!(route_table(&stock), route_table(&api));
+    assert_snapshot("default_routes.txt", ROUTES_SNAPSHOT, &route_table(&api));
+
+    let get = |path: &str| {
+        Request::builder()
+            .uri(path)
+            .body(Body::empty())
+            .expect("request")
+    };
+    for path in ["/", "/settings", "/missing.css"] {
+        let spa_only = axum::Router::new().fallback(crate::spa::spa_fallback);
+        let expected = send(spa_only, get(path)).await;
+        assert_eq!(send(stock.clone(), get(path)).await, expected, "{path}");
+        let (status, body) = send(api.clone(), get(path)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(body.is_empty(), "{path}: {body:?}");
+    }
+    let health = send(api, get("/health")).await;
+    assert_eq!(send(stock, get("/health")).await, health);
+}

@@ -23,9 +23,9 @@ use tracing::info;
 type SharedIntentLog = Arc<tokio::sync::Mutex<IntentLog>>;
 
 /// Engine state plus the background work that must be stopped on shutdown.
-pub(crate) struct BuiltState {
+pub struct BuiltState {
     /// Shared state handed to the router and the MCP dispatcher.
-    pub(crate) state: Arc<AppState>,
+    pub state: Arc<AppState>,
     scheduler: Option<SchedulerHandle>,
 }
 
@@ -61,7 +61,7 @@ struct Components {
 
 impl BuiltState {
     /// Stop the scheduler (waiting up to 10 s) and flush the intent log.
-    pub(crate) async fn shutdown(self) {
+    pub async fn shutdown(self) {
         if let Some(scheduler) = self.scheduler {
             info!("Shutting down scheduler...");
             if let Err(e) = scheduler.shutdown_tx.send(()) {
@@ -89,7 +89,7 @@ impl BuiltState {
 
 /// Build the engine state: open and check storage, start the background
 /// workers and (when enabled) the scheduler, and assemble [`AppState`].
-pub(crate) async fn build_state(config: &Config) -> Result<BuiltState> {
+pub async fn build_state(config: &Config) -> Result<BuiltState> {
     let store = open_store(config).await?;
     let storage = open_storage(config, store)?;
     let (parts, cost_tracker) = open_components(config, storage)?;

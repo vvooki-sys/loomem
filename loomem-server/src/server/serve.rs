@@ -10,8 +10,11 @@ use tracing::info;
 /// serve `app` until Ctrl+C / SIGTERM (console close on Windows).
 ///
 /// Wraps the router so `POST /` is served as `POST /mcp` and every request
-/// carries `ConnectInfo<SocketAddr>`.
-pub(crate) async fn serve(app: Router, config: &Config) -> Result<()> {
+/// carries `ConnectInfo<SocketAddr>`. This is the only place both are
+/// applied: a host that serves the router some other way does not get them.
+/// Installs its own Ctrl+C / SIGTERM handling and returns once the server
+/// has shut down gracefully.
+pub async fn serve(app: Router, config: &Config) -> Result<()> {
     // Setup graceful shutdown
     let signals_task = tokio::spawn(shutdown_signal());
 

@@ -25,7 +25,7 @@ const OTHER_STREAM: &str = "Access denied: this memory belongs to another stream
 
 /// One entry per tool of `tools/list`, in the order they are called (the
 /// delete last), with the outcome for each caller (columns as `CALLERS`).
-const TOOL_ROLES: &[(&str, [T; N])] = {
+pub(in crate::tests) const TOOL_ROLES: &[(&str, [T; N])] = {
     use T::{Allowed as A, AllowedButFails as F, Denied as D, Refused as R};
     &[
         ("memory_search", [A; N]),
@@ -68,7 +68,7 @@ const TOOL_ROLES: &[(&str, [T; N])] = {
     ]
 };
 
-fn role_tool_args(name: &str) -> Value {
+pub(in crate::tests) fn role_tool_args(name: &str) -> Value {
     match name {
         "memory_store" | "memory_ingest" => json!({"content": "role tool write"}),
         "memory_search" | "memory_context" | "memory_associate" => json!({"query": QUERY}),
