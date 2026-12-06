@@ -114,13 +114,26 @@ pub(crate) async fn build_state(opts: &ServerOptions) -> Result<BuiltState> {
         // Scheduler disabled: build a registry so handlers still work.
         None => worker_registry(config),
     };
-    let state = assemble_state(
-        config,
-        parts,
-        workers_registry,
+    let state = AppState::assemble(AppStateParts {
+        config: config.clone(),
+        store: parts.storage.store,
+        tantivy: parts.storage.tantivy,
+        hybrid_search: parts.storage.hybrid_search,
+        http_client: parts.storage.http_client,
+        query_expander: parts.query_expander,
+        entity_extractor: parts.entity_extractor,
+        intent_log: parts.storage.intent_log,
+        embedding_queue: parts.embedding_queue,
+        entity_extraction_queue: parts.entity_extraction_queue,
+        local_embedder: parts.local_embedder,
+        graph: parts.graph,
+        pii_filter: parts.pii_filter,
         #[cfg(feature = "onnx-rerank")]
         onnx_reranker,
-    );
+        event_tx: parts.event_tx,
+        workers: workers_registry,
+        process_diagnostics: true,
+    });
     Ok(BuiltState { state, scheduler })
 }
 
@@ -569,48 +582,71 @@ pub(crate) fn build_dream_auto(
     ))
 }
 
-/// The shared request state over the started components.
-fn assemble_state(
-    config: &Config,
-    parts: Components,
-    workers_registry: WorkerRegistry,
-    #[cfg(feature = "onnx-rerank")] onnx_reranker: Option<
-        Arc<loomem_core::onnx_reranker::OnnxReranker>,
-    >,
-) -> Arc<AppState> {
-    // Audit 2026-07-01 item 3: one shared limiter — the /v1 middleware gets
-    // it via RouteParams, the MCP dispatcher via AppState.
-    let rate_limiter = Arc::new(rate_limiter::RateLimiter::new(config.rate_limit.clone()));
+/// The parts of [`AppState`] that differ between the server and the Hosted
+/// adapter. [`AppState::assemble`] derives every other field.
+pub(crate) struct AppStateParts {
+    pub(crate) config: Config,
+    pub(crate) store: Arc<RocksDbStore>,
+    pub(crate) tantivy: Arc<tokio::sync::Mutex<TantivyIndex>>,
+    pub(crate) hybrid_search: HybridSearchEngine,
+    pub(crate) http_client: reqwest::Client,
+    pub(crate) query_expander: Arc<QueryExpander>,
+    pub(crate) entity_extractor: Arc<EntityExtractor>,
+    pub(crate) intent_log: Option<SharedIntentLog>,
+    pub(crate) embedding_queue: Option<EmbeddingQueue>,
+    pub(crate) entity_extraction_queue: Option<EntityExtractionQueue>,
+    pub(crate) local_embedder: Option<Arc<LocalEmbedder>>,
+    pub(crate) graph: Arc<GraphStore>,
+    pub(crate) pii_filter: Arc<PiiFilter>,
+    #[cfg(feature = "onnx-rerank")]
+    pub(crate) onnx_reranker: Option<Arc<loomem_core::onnx_reranker::OnnxReranker>>,
+    pub(crate) event_tx: Option<loomem_core::event_log::EventSender>,
+    pub(crate) workers: WorkerRegistry,
+    /// Whether status may expose counters shared by the whole process.
+    pub(crate) process_diagnostics: bool,
+}
 
-    Arc::new(AppState {
-        rate_limiter,
-        dream_auto: build_dream_auto(&config.dream),
-        config: config.clone(),
-        graph: parts.graph,
-        store: parts.storage.store,
-        tantivy: parts.storage.tantivy,
-        hybrid_search: parts.storage.hybrid_search,
-        http_client: parts.storage.http_client,
-        start_time: Instant::now(),
-        query_expander: parts.query_expander,
-        entity_extractor: parts.entity_extractor,
-        intent_log: parts.storage.intent_log,
-        embedding_queue: parts.embedding_queue,
-        entity_extraction_queue: parts.entity_extraction_queue,
-        local_embedder: parts.local_embedder,
-        pii_filter: parts.pii_filter,
-        query_cache: Arc::new(tokio::sync::Mutex::new(QueryCache::new(
-            config.search.cache.clone(),
-        ))),
-        last_activity: Arc::new(tokio::sync::Mutex::new(Instant::now())),
-        #[cfg(feature = "onnx-rerank")]
-        onnx_reranker,
-        event_tx: parts.event_tx,
-        mcp_sessions: mcp::session::new_session_store(),
-        workers: workers_registry,
-        deferred: Arc::new(deferred::DeferredTasks::default()),
-        process_diagnostics: true,
-        retrieval_counters: Arc::new(handlers::search::RetrievalCounters::default()),
-        ambient_cache: Arc::new(loomem_core::ambient::AmbientCache::new()),
-    })
+impl AppState {
+    /// The shared request state over the started components: the rate
+    /// limiter, query cache and auto-dream trigger come from `config`; the
+    /// MCP sessions, deferred tasks, counters, ambient cache and clocks start
+    /// empty.
+    pub(crate) fn assemble(parts: AppStateParts) -> Arc<AppState> {
+        let config = parts.config;
+        // Audit 2026-07-01 item 3: one shared limiter — the /v1 middleware gets
+        // it via RouteParams, the MCP dispatcher via AppState.
+        let rate_limiter = Arc::new(rate_limiter::RateLimiter::new(config.rate_limit.clone()));
+
+        Arc::new(AppState {
+            rate_limiter,
+            dream_auto: build_dream_auto(&config.dream),
+            graph: parts.graph,
+            store: parts.store,
+            tantivy: parts.tantivy,
+            hybrid_search: parts.hybrid_search,
+            http_client: parts.http_client,
+            start_time: Instant::now(),
+            query_expander: parts.query_expander,
+            entity_extractor: parts.entity_extractor,
+            intent_log: parts.intent_log,
+            embedding_queue: parts.embedding_queue,
+            entity_extraction_queue: parts.entity_extraction_queue,
+            local_embedder: parts.local_embedder,
+            pii_filter: parts.pii_filter,
+            query_cache: Arc::new(tokio::sync::Mutex::new(QueryCache::new(
+                config.search.cache.clone(),
+            ))),
+            last_activity: Arc::new(tokio::sync::Mutex::new(Instant::now())),
+            #[cfg(feature = "onnx-rerank")]
+            onnx_reranker: parts.onnx_reranker,
+            event_tx: parts.event_tx,
+            mcp_sessions: mcp::session::new_session_store(),
+            workers: parts.workers,
+            deferred: Arc::new(deferred::DeferredTasks::default()),
+            process_diagnostics: parts.process_diagnostics,
+            retrieval_counters: Arc::new(handlers::search::RetrievalCounters::default()),
+            ambient_cache: Arc::new(loomem_core::ambient::AmbientCache::new()),
+            config,
+        })
+    }
 }

@@ -1,19 +1,18 @@
 //! Per-generation wiring of the original single-user engine.
-use crate::{deferred::DeferredTasks, entity_worker, maintenance, rate_limiter, AppState};
+use crate::server::state::AppStateParts;
+use crate::{entity_worker, maintenance, AppState};
 use anyhow::{Context, Result};
 use loomem_core::embedding_queue::{self, EmbeddingQueueConfig};
 use loomem_core::event_log::{EventLogWorker, EventSender};
 use loomem_core::graph::GraphStore;
 use loomem_core::intent_log::IntentLog;
 use loomem_core::local_embeddings::LocalEmbedder;
-use loomem_core::query_cache::QueryCache;
 use loomem_core::query_expansion::QueryExpander;
 use loomem_core::scheduler::Scheduler;
 use loomem_core::workers_registry::build_registry;
 use loomem_core::{Config, CostTracker, EntityExtractor, PiiFilter, RocksDbStore, TantivyIndex};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 use tokio::task::JoinHandle;
 
 const CURRENT_SCHEMA_VERSION: u32 = 13;
@@ -146,32 +145,21 @@ impl ScopeServices {
             config.dream.schedule_interval_secs,
         );
         let hybrid_search = crate::evaluation_clock::engine(config.clone())?;
-        let state = Arc::new(AppState {
-            rate_limiter: Arc::new(rate_limiter::RateLimiter::new(config.rate_limit.clone())),
-            dream_auto: dream_trigger(&config),
+        let state = AppState::assemble(AppStateParts {
             hybrid_search,
             query_expander,
             entity_extractor: self.entity_extractor,
             intent_log: self.intent_log,
             embedding_queue: self.embedding_queue,
-            query_cache: Arc::new(tokio::sync::Mutex::new(QueryCache::new(
-                config.search.cache.clone(),
-            ))),
             entity_extraction_queue: self.entity_extraction_queue,
             local_embedder: self.local_embedder,
             graph: self.graph,
             pii_filter: self.pii_filter,
-            start_time: Instant::now(),
-            last_activity: Arc::new(tokio::sync::Mutex::new(Instant::now())),
             #[cfg(feature = "onnx-rerank")]
             onnx_reranker,
             event_tx: self.event_tx,
-            mcp_sessions: crate::mcp::session::new_session_store(),
             workers,
-            deferred: Arc::new(DeferredTasks::default()),
             process_diagnostics: false,
-            retrieval_counters: Arc::new(crate::handlers::search::RetrievalCounters::default()),
-            ambient_cache: Arc::new(loomem_core::ambient::AmbientCache::new()),
             store: self.store,
             tantivy: self.tantivy,
             http_client: self.http_client,
@@ -380,18 +368,6 @@ fn build_scheduler(
         )
         .with_embedding_queue(state.embedding_queue.clone()),
     )
-}
-
-fn dream_trigger(config: &Config) -> Arc<loomem_core::dream_auto::DreamAutoTrigger> {
-    let threshold = if config.dream.enabled {
-        config.dream.auto_trigger_threshold
-    } else {
-        0
-    };
-    Arc::new(loomem_core::dream_auto::DreamAutoTrigger::new(
-        threshold,
-        config.dream.auto_cooldown_secs,
-    ))
 }
 
 fn start_embedding_queue(
