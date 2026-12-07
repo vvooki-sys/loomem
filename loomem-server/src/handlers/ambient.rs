@@ -78,11 +78,15 @@ pub async fn ambient_handler(
     let start = Instant::now();
 
     validate_scope_access(&auth, &payload.scope)?;
+    // The stream retrieval actually reads, when given, needs its own check.
+    if let Some(stream) = payload.stream.as_deref() {
+        super::ensure_stream_access(&auth, stream)?;
+    }
 
     let cache_generation = state.ambient_cache.generation();
 
     // AC-9 cache fast path — skipped when caller asks for `refresh: true`.
-    if !payload.refresh {
+    if use_cache(&auth, &payload) {
         let key = cache_key(&payload);
         if let Some(cached) = state.ambient_cache.get(&key) {
             return Ok(Json(cached));
@@ -119,7 +123,7 @@ pub async fn ambient_handler(
 
     // Cache the served response (excluding `refresh: true` calls — those
     // explicitly asked for fresh, no point seeding cache from them).
-    if !payload.refresh {
+    if use_cache(&auth, &payload) {
         let key = cache_key(&payload);
         if let Some(generation) = &cache_generation {
             state
@@ -149,6 +153,23 @@ fn validate_scope_access(auth: &AuthContext, scope: &str) -> Result<(), AppError
             "no membership for scope '{scope}'"
         )))
     }
+}
+
+/// The response cache is keyed by the request, not by the caller, so only an
+/// admin (who may read every stream) reads or seeds it; `refresh` bypasses it.
+fn use_cache(auth: &AuthContext, payload: &AmbientRequest) -> bool {
+    !payload.refresh && auth.is_admin
+}
+
+/// A non-admin caller keeps a candidate only when the chunk's stream is one
+/// it holds a membership on (fail-closed on a store error).
+fn in_memberships(state: &AppState, auth: &AuthContext, chunk_id: &str) -> bool {
+    state
+        .store
+        .get_chunk(chunk_id)
+        .ok()
+        .flatten()
+        .is_some_and(|c| auth.memberships.iter().any(|m| m.stream_id == c.stream))
 }
 
 /// Cache the complete response by retrieval inputs and negative-marker policy.
@@ -328,15 +349,11 @@ async fn retrieve_candidates(
         }
     };
 
-    // Auth memberships filter (existing).
-    let allowed: std::collections::HashSet<&str> = auth
-        .memberships
-        .iter()
-        .map(|m| m.stream_id.as_str())
-        .collect();
+    // Auth memberships filter, on the chunk's stream (`user_id` of a
+    // candidate is a free-form tag, not its stream).
     let scoped: Vec<HybridSearchResult> = fused
         .into_iter()
-        .filter(|c| auth.is_admin || allowed.contains(c.user_id.as_str()))
+        .filter(|c| auth.is_admin || in_memberships(state, auth, &c.id))
         .filter(stream_pass)
         .take(TOP_K_RETRIEVAL)
         .collect();
@@ -594,7 +611,8 @@ mod tests {
     #[tokio::test]
     async fn cached_response_respects_marker_suppression_toggle() {
         let (_router, state) = crate::tests::make_test_app();
-        let auth = user_auth("__user_42__");
+        // Admin: only an admin reads and seeds the response cache.
+        let auth = admin_auth();
         let mut payload = AmbientRequest {
             user_id: "u_42".to_string(),
             scope: "__user_42__".to_string(),

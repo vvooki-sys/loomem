@@ -121,6 +121,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     instead of being stored. The evaluation ingest-readiness receipt still
     rejects unknown fields inside its nested objects.
 
+### Security
+
+- Protected HTTP routes now check the caller's authority themselves instead
+  of relying on every authenticated caller being an admin. Twenty routes
+  checked nothing beyond an authenticated request, and a few checked the
+  wrong thing. The stock server authenticates every caller as admin (the one
+  API key, or no key on loopback), so none of its responses change; a refusal
+  answers 403 (400 for a malformed stream id).
+  - Admin only: `GET /v1/status`, `/v1/namespaces`, `/v1/generate-memory-md`,
+    `/v1/health/index-sync`, `/v1/graph/stats` and
+    `/v1/advisory/effectiveness`, and `POST /v1/retag-all`,
+    `/v1/embed-missing`, `/v1/score-all`, `/v1/build-graph`,
+    `/v1/extract-entities`, `/v1/re-embed-all`, `/v1/rebuild-tantivy`,
+    `/v1/reprocess-legacy`, `/v1/reset-backfill`, `/v1/reset-importance`,
+    `/v1/advisory/outcome`, `/v1/advisory/adjust-weights` and
+    `/v1/associations/consumed`.
+  - `POST /v1/boost` and `/v1/tag-tier` change only a chunk in the caller's
+    own stream, and a Reader on a shared-scope key may not use them (the
+    rule of `/v1/store`). `POST /v1/dream` runs only on the caller's own
+    stream, and on a shared-scope key only for an Admin (the rule of MCP
+    `memory_dream`).
+  - `POST /v1/ambient` checks the `stream` it retrieves from, keeps only
+    chunks of streams the caller holds a membership on (it compared a
+    free-form tag before), and serves its response cache to admins only.
+  - `scope=shared` (`GET /api/dashboard/memory`, `POST /v1/search`) needs a
+    membership on the shared stream, as MCP requires.
+  - A chunk the store cannot read has no known owner: `POST /v1/purge/{id}`,
+    `POST /v1/delete`, `DELETE /api/memories/{id}` and
+    `GET /v1/memory-chain/{id}` refuse a non-admin caller for it, with the
+    route's own ownership refusal, and keep the row. An admin gets the same
+    answer as before, so an admin can still purge an unreadable row.
+  - Not covered: instance-wide diagnostic counters (LLM failure counts,
+    undecodable rows, association clusters) stay visible in
+    `GET /v1/my/stream-stats` and the MCP `memory_status` and `memory_stats`
+    tools; `DELETE /mcp` ends any MCP session whose id the caller knows; and
+    MCP `memory_history` and `memory_delete` answer an error, not a refusal,
+    when the chunk cannot be read (the row is kept).
+  - A new test drives a non-admin caller over every protected route and
+    every MCP tool, over an index that holds other streams' chunks, and
+    fails for a route added without an authority decision.
+
 ## [0.6.0] - 2026-12-01
 
 Everything on `main` since v0.5.5. The minor bump is for the shipped

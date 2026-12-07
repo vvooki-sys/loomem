@@ -4,8 +4,8 @@
 //! `?scope=shared|private|all` (query param or request field, e.g. on
 //! `POST /v1/search`) controls which stream(s) the handler reads. Enforcement
 //! lives here, not in the middleware, because the rules are endpoint-specific
-//! (shared is open to any role, `all` is admin-only, `private` requires an
-//! active per-user stream).
+//! (shared is open to any role holding a membership on the shared stream,
+//! `all` is admin-only, `private` requires an active per-user stream).
 
 use crate::auth::AuthContext;
 use crate::handlers::AppError;
@@ -83,9 +83,26 @@ fn caller_private_stream(auth: &AuthContext, store: &RocksDbStore) -> Option<Str
     }
 }
 
+/// A non-admin caller reads the shared stream only through a membership on
+/// it (403 otherwise), as MCP requires for an explicit stream.
+fn ensure_shared_membership(auth: &AuthContext) -> Result<(), AppError> {
+    if auth.is_admin
+        || auth
+            .memberships
+            .iter()
+            .any(|m| m.stream_id == DEFAULT_STREAM_ID)
+    {
+        return Ok(());
+    }
+    Err(AppError::Forbidden(
+        "scope=shared requires a membership on the shared stream".into(),
+    ))
+}
+
 /// Resolve a scope param into the list of streams a handler should read.
 ///
-/// - `Shared` — any role, returns `[DEFAULT_STREAM_ID]`.
+/// - `Shared` — any role with a membership on the shared stream (or admin),
+///   returns `[DEFAULT_STREAM_ID]`; 403 otherwise.
 /// - `Private` — any role, returns `[caller.private_stream]` or 404 if the
 ///   caller has no active private stream.
 /// - `All` — admin only (403 otherwise), returns `[DEFAULT, caller.private?]`.
@@ -96,9 +113,12 @@ pub fn resolve_scope(
     store: &RocksDbStore,
 ) -> Result<ScopeResolution, AppError> {
     match scope {
-        ScopeParam::Shared => Ok(ScopeResolution {
-            streams: vec![(DEFAULT_STREAM_ID.to_string(), Source::Shared)],
-        }),
+        ScopeParam::Shared => {
+            ensure_shared_membership(auth)?;
+            Ok(ScopeResolution {
+                streams: vec![(DEFAULT_STREAM_ID.to_string(), Source::Shared)],
+            })
+        }
         ScopeParam::Private => match caller_private_stream(auth, store) {
             Some(sid) => Ok(ScopeResolution {
                 streams: vec![(sid, Source::Private)],

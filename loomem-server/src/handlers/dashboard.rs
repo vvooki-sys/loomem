@@ -284,13 +284,10 @@ pub async fn memory_chain_handler(
 
     // Ownership is checked on the queried chunk *before* the walk, so a
     // foreign id costs one read, not a chain traversal (same rule as the MCP
-    // memory_history tool).
-    if !auth.is_admin {
-        if let Some(queried) = state.store.get_chunk(&chunk_id)? {
-            if queried.stream != auth.stream_id {
-                return Err(AppError::Forbidden("access denied".into()));
-            }
-        }
+    // memory_history tool). An unreadable chunk has no known owner and is
+    // refused too.
+    if super::check_chunk_owner(&state, &auth, &chunk_id).is_err() {
+        return Err(AppError::Forbidden("access denied".into()));
     }
 
     let chain = loomem_core::contradiction::get_memory_chain(&state.store, &chunk_id, limit)?;

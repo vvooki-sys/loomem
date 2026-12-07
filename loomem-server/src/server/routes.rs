@@ -42,6 +42,35 @@ pub(crate) fn build_routes(p: RouteParams) -> Router<Arc<AppState>> {
 }
 
 /// All auth-protected routes plus their middleware layers.
+fn protected_routes(p: &RouteParams) -> Router<Arc<AppState>> {
+    let routes = protected_route_table();
+    #[cfg(feature = "evaluation")]
+    let routes = routes.merge(evaluation_readiness::routes(&p.auth_config));
+    routes
+        // Audit 2026-07-01 item 3: per-stream rate limiting. Registered
+        // BEFORE the auth layer — axum runs the last-added route_layer
+        // outermost, so auth executes first and this layer can read the
+        // AuthContext it inserts. Unmapped paths pass through untouched.
+        .route_layer({
+            let limiter = p.rate_limiter.clone();
+            middleware::from_fn(move |req: axum::extract::Request, next: middleware::Next| {
+                rate_limiter::rate_limit_middleware(limiter.clone(), req, next)
+            })
+        })
+        .route_layer({
+            let ac = p.auth_config.clone();
+            middleware::from_fn(
+                move |mut req: axum::extract::Request, next: middleware::Next| {
+                    req.extensions_mut().insert(ac.clone());
+                    auth::auth_middleware(req, next)
+                },
+            )
+        })
+}
+
+/// The auth-protected routes without their middleware layers. Only
+/// [`protected_routes`] mounts it in the server; tests mount it with a
+/// caller context of their own to check each handler's authority checks.
 ///
 /// §1 carve-out: declarative table, CC=1. Body is 88 `.route(path, handler)`
 /// entries of uniform shape with zero branching. NLOC mechanically exceeds
@@ -49,11 +78,8 @@ pub(crate) fn build_routes(p: RouteParams) -> Router<Arc<AppState>> {
 /// is satisfied (CC=1 — single execution path). Sub-splitting the table
 /// into thematic sub-builders would relocate, not reduce, the count.
 /// Source: CLAUDE.md §1 carve-out paragraph (cycle/79).
-fn protected_routes(p: &RouteParams) -> Router<Arc<AppState>> {
-    let routes = Router::new();
-    #[cfg(feature = "evaluation")]
-    let routes = routes.merge(evaluation_readiness::routes(&p.auth_config));
-    routes
+pub(crate) fn protected_route_table() -> Router<Arc<AppState>> {
+    Router::new()
         .route("/v1/store", post(handlers::store_handler))
         .route("/v1/search", post(handlers::search_handler))
         .route("/v1/ambient", post(handlers::ambient_handler))
@@ -256,25 +282,6 @@ fn protected_routes(p: &RouteParams) -> Router<Arc<AppState>> {
         // Cycle/107: PAM-inspired temporal co-occurrence POC endpoint.
         // Read-only, stream-scoped, ZERO integration with retrieval pipeline.
         .route("/v1/co_occur", get(handlers::co_occur_handler))
-        // Audit 2026-07-01 item 3: per-stream rate limiting. Registered
-        // BEFORE the auth layer — axum runs the last-added route_layer
-        // outermost, so auth executes first and this layer can read the
-        // AuthContext it inserts. Unmapped paths pass through untouched.
-        .route_layer({
-            let limiter = p.rate_limiter.clone();
-            middleware::from_fn(move |req: axum::extract::Request, next: middleware::Next| {
-                rate_limiter::rate_limit_middleware(limiter.clone(), req, next)
-            })
-        })
-        .route_layer({
-            let ac = p.auth_config.clone();
-            middleware::from_fn(
-                move |mut req: axum::extract::Request, next: middleware::Next| {
-                    req.extensions_mut().insert(ac.clone());
-                    auth::auth_middleware(req, next)
-                },
-            )
-        })
 }
 
 /// OAuth 2.0 well-known + token endpoints (unauthenticated, own state).

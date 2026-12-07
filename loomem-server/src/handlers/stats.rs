@@ -295,9 +295,12 @@ pub struct AdvisoryOutcomeResponse {
 /// POST /v1/advisory/outcome - track that an advisory was followed or dismissed
 pub async fn advisory_outcome_handler(
     State(state): State<Arc<AppState>>,
-    axum::Extension(_auth): axum::Extension<AuthContext>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
     Json(payload): Json<AdvisoryOutcomeRequest>,
 ) -> Result<Json<AdvisoryOutcomeResponse>, AppError> {
+    // Admin only: outcomes live in one keyspace for every stream, keyed by an
+    // advisory id that does not name its stream.
+    super::ensure_admin(&auth)?;
     loomem_core::advisor::track_advisory_outcome(
         &state.store,
         &payload.advisory_id,
@@ -313,6 +316,8 @@ pub async fn advisory_effectiveness_handler(
     State(state): State<Arc<AppState>>,
     axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<Json<loomem_core::advisor::AdvisoryEffectiveness>, AppError> {
+    // Admin only: reads the outcome keyspace of every stream.
+    super::ensure_admin(&auth)?;
     let effectiveness =
         loomem_core::advisor::get_advisory_effectiveness(&state.store, &auth.stream_id)?;
     Ok(Json(effectiveness))
@@ -323,6 +328,8 @@ pub async fn advisory_adjust_weights_handler(
     State(state): State<Arc<AppState>>,
     axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<Json<Vec<loomem_core::advisor::WeightAdjustment>>, AppError> {
+    // Admin only: derives weights from the outcome keyspace of every stream.
+    super::ensure_admin(&auth)?;
     let adjustments = loomem_core::advisor::adjust_advisory_weights(&state.store, &auth.stream_id)?;
     Ok(Json(adjustments))
 }
@@ -365,9 +372,11 @@ pub struct AssocConsumedResponse {
 /// POST /v1/associations/consumed - track that an association was consumed
 pub async fn assoc_consumed_handler(
     State(state): State<Arc<AppState>>,
-    axum::Extension(_auth): axum::Extension<AuthContext>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
     Json(payload): Json<AssocConsumedRequest>,
 ) -> Result<Json<AssocConsumedResponse>, AppError> {
+    // Admin only: the consumption log is one keyspace for every stream.
+    super::ensure_admin(&auth)?;
     loomem_core::associator::tracking::track_association_consumed(
         &state.store,
         &payload.chunk_id,
