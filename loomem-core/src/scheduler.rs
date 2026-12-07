@@ -856,7 +856,7 @@ impl Scheduler {
                 return;
             }
 
-            let date = chrono::Utc::now().format("%Y-%m-%d-%H%M%S").to_string();
+            let date = crate::timefmt::now_checkpoint_stamp();
             let dest = backup_dir.join(format!("checkpoint-{}", date));
 
             match storage.create_checkpoint(&dest) {
@@ -1071,15 +1071,12 @@ fn apply_retention_policy(backup_dir: &std::path::Path, max_daily: usize) {
 /// Parses a checkpoint directory name and returns its ISO (year, week) pair.
 /// Expected format: `checkpoint-YYYY-MM-DD-HHMMSS`.
 fn checkpoint_iso_week(name: &str) -> Option<(i32, u32)> {
-    use chrono::Datelike as _;
     let date_str = name.strip_prefix("checkpoint-")?;
     let mut parts = date_str.splitn(4, '-');
     let year: i32 = parts.next()?.parse().ok()?;
     let month: u32 = parts.next()?.parse().ok()?;
     let day: u32 = parts.next()?.parse().ok()?;
-    let d = chrono::NaiveDate::from_ymd_opt(year, month, day)?;
-    let w = d.iso_week();
-    Some((w.year(), w.week()))
+    crate::timefmt::date_iso_week((year, month, day))
 }
 
 #[cfg(test)]

@@ -137,7 +137,7 @@ pub(super) fn prepare(
             policy: payload.operation_policy,
             plan: loomem_core::search::plan_operation(
                 &payload.query,
-                reference_time,
+                reference_time.map(|time| (time.timestamp(), time.timestamp_subsec_nanos())),
                 payload.operation_policy,
             ),
             reference_time,
@@ -160,7 +160,7 @@ fn prepare_e2(
     let reference_time = normalized_reference_time(payload);
     let plan = loomem_core::search::plan_operation(
         &payload.query,
-        reference_time,
+        reference_time.map(|time| (time.timestamp(), time.timestamp_subsec_nanos())),
         payload.operation_policy,
     );
     let gate_fallback = gate(config, payload, limit, streams).flatten();
@@ -530,3 +530,7 @@ mod e6_tests;
 #[cfg(all(test, feature = "evaluation"))]
 #[path = "operation/e6_cost_tests.rs"]
 mod e6_cost_tests;
+
+#[cfg(test)]
+#[path = "operation/reference_tests.rs"]
+mod reference_tests;

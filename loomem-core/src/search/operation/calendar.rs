@@ -1,6 +1,6 @@
 //! Canonical calendar-window recognition shared by planning and lane safety gates.
 use super::HalfOpenInterval;
-use chrono::{DateTime, Datelike, Utc};
+use crate::timefmt;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -28,19 +28,21 @@ pub fn has_date_window_marker(query: &str) -> bool {
         .is_none_or(|pattern| pattern.is_match(query))
 }
 
+/// A leap second in `reference` belongs to the day it ends.
 pub(super) fn last_month_interval(
     query: &str,
-    reference: DateTime<Utc>,
+    reference: timefmt::UnixInstant,
 ) -> Option<HalfOpenInterval> {
     let mut markers = DATE_WINDOW_REGEX.as_ref()?.find_iter(query);
     let marker = markers.next()?.as_str().to_lowercase();
     (markers.next().is_none() && matches!(marker.as_str(), "last month" | "ostatni miesiąc"))
         .then_some(())?;
-    let end_date = reference.date_naive().with_day(1)?;
-    let start_date = end_date.pred_opt()?.with_day(1)?;
-    let end = end_date.and_hms_opt(0, 0, 0)?.and_utc().timestamp();
+    let end_date = timefmt::instant_date(reference.0, reference.1)
+        .and_then(|d| timefmt::date_with_day(d, 1))?;
+    let start_date = timefmt::date_with_day(timefmt::date_pred(end_date)?, 1)?;
+    let end = timefmt::date_at_hms_unix(end_date, 0, 0, 0)?;
     Some(HalfOpenInterval {
-        start: start_date.and_hms_opt(0, 0, 0)?.and_utc().timestamp(),
+        start: timefmt::date_at_hms_unix(start_date, 0, 0, 0)?,
         end,
     })
 }

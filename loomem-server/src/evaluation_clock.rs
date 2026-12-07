@@ -17,7 +17,10 @@ pub fn engine(config: Config) -> anyhow::Result<HybridSearchEngine> {
     #[cfg(feature = "evaluation")]
     {
         if let Some(time) = FIXED_TIME.get() {
-            return Ok(HybridSearchEngine::with_fixed_time(config, *time));
+            return Ok(HybridSearchEngine::with_fixed_time(
+                config,
+                time.timestamp(),
+            ));
         }
         if let Some(time) = configured_time(std::env::var("LOOMEM_EVALUATION_TIME_UNIX"))? {
             let _ = FIXED_TIME.set(time);
@@ -29,7 +32,10 @@ pub fn engine(config: Config) -> anyhow::Result<HybridSearchEngine> {
                 evaluation_time_unix = time.timestamp(),
                 "Fixed evaluation clock enabled"
             );
-            return Ok(HybridSearchEngine::with_fixed_time(config, time));
+            return Ok(HybridSearchEngine::with_fixed_time(
+                config,
+                time.timestamp(),
+            ));
         }
     }
     Ok(HybridSearchEngine::new(config))

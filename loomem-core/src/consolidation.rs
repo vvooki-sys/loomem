@@ -203,7 +203,7 @@ struct Enrichment {
     memory_type: String,
     extraction_meta: ExtractionMeta,
     importance: Option<f64>,
-    resolved_event_date: Option<chrono::NaiveDate>,
+    resolved_event_date: Option<crate::timefmt::Ymd>,
 }
 
 fn parse_structured_response(
@@ -266,13 +266,17 @@ fn parse_structured_response(
         .filter(|o| o.obs_type.to_lowercase() == "event")
         .find_map(|o| o.event_at_raw.clone());
 
-    let anchor_date = chrono::DateTime::from_timestamp(anchor_timestamp as i64, 0)
-        .map(|dt| dt.date_naive())
-        .unwrap_or_else(|| chrono::Utc::now().date_naive());
+    // truncation intentional: keeps the former `from_timestamp(anchor as i64, 0)`;
+    // a value above i64::MAX wraps negative exactly as before.
+    let anchor_date = crate::timefmt::instant_date(anchor_timestamp as i64, 0).or_else(|| {
+        let (now_secs, now_nanos) = crate::timefmt::now();
+        crate::timefmt::instant_date(now_secs, now_nanos)
+    });
 
     let resolved_event_date = event_at_raw
         .as_deref()
-        .and_then(|raw| date_resolver::resolve_date(raw, anchor_date));
+        .zip(anchor_date)
+        .and_then(|(raw, anchor)| date_resolver::resolve_date(raw, anchor));
 
     // Average confidence
     let confidences: Vec<f64> = response
@@ -305,7 +309,7 @@ fn parse_structured_response(
     let extraction_meta = ExtractionMeta {
         fact_type: fact_type.clone(),
         subject: None,
-        event_date: resolved_event_date.map(|d| d.format("%Y-%m-%d").to_string()),
+        event_date: resolved_event_date.and_then(crate::timefmt::date_ymd),
         event_date_context: event_at_raw,
         supersedes: None,
         superseded_by: None,
@@ -638,8 +642,10 @@ pub async fn consolidate(
                     ) = if let Some(ref e) = enrichment {
                         let valid_from = e
                             .resolved_event_date
-                            .and_then(|d| d.and_hms_opt(12, 0, 0))
-                            .map(|dt| dt.and_utc().timestamp() as u64)
+                            .and_then(|d| crate::timefmt::date_at_hms_unix(d, 12, 0, 0))
+                            // truncation intentional: keeps the former
+                            // `timestamp() as u64`; a pre-1970 date wraps as before.
+                            .map(|ts| ts as u64)
                             .or_else(|| sub_group.iter().map(|c| c.timestamp).min());
                         (
                             e.content.clone(),
@@ -808,9 +814,8 @@ pub async fn consolidate(
                         .extraction_meta
                         .as_ref()
                         .and_then(|m| m.event_date.as_ref())
-                        .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-                        .and_then(|d| d.and_hms_opt(12, 0, 0))
-                        .map(|dt| dt.and_utc().timestamp());
+                        .and_then(|d| crate::timefmt::parse_ymd_dashed(d))
+                        .and_then(|d| crate::timefmt::date_at_hms_unix(d, 12, 0, 0));
 
                     let doc = TextDocument {
                         id: l1_id.clone(),

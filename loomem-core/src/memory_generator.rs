@@ -315,7 +315,7 @@ pub async fn generate_memory_md(
         return Ok(MemoryProposal {
             proposal: "# MEMORY.md\n\nBrak danych do wygenerowania pamięci.".to_string(),
             chunk_count: 0,
-            generated_at: chrono::Utc::now().to_rfc3339(),
+            generated_at: crate::timefmt::now_rfc3339(),
         });
     }
 
@@ -360,7 +360,7 @@ pub async fn generate_memory_md(
     Ok(MemoryProposal {
         proposal,
         chunk_count: candidates.len(),
-        generated_at: chrono::Utc::now().to_rfc3339(),
+        generated_at: crate::timefmt::now_rfc3339(),
     })
 }
 

@@ -6,9 +6,11 @@ members = [
     "loomem-migrate",
     "loomem-cli",
 ]
-# Evidence tool with its own lockfile: the one place `bincode` may still
-# appear, kept out of the engine's dependency graph and audit on purpose.
-exclude = ["tools/legacy-fixture-gen"]
+# Evidence tools with their own lockfiles, kept out of the engine's dependency
+# graph and audit on purpose: legacy-fixture-gen is the one place `bincode` may
+# still appear; timefmt-golden-gen holds the chrono 0.4.45 reference that
+# produced the timefmt goldens.
+exclude = ["tools/legacy-fixture-gen", "tools/timefmt-golden-gen"]
 
 [workspace.package]
 version = "0.6.0"

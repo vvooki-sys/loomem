@@ -379,6 +379,7 @@ async fn store_extraction_meta(
             &anchor_date,
         )
         .await
+        .and_then(|(year, month, day)| chrono::NaiveDate::from_ymd_opt(year, month, day))
     } else {
         None
     };

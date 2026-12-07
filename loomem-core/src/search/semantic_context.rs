@@ -1,7 +1,6 @@
 //! One bounded semantic evidence-selection call, with exact input on any failure.
 use std::time::Duration;
 
-use chrono::DateTime;
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -24,9 +23,7 @@ pub fn build_request(
     prepared: &[EvidenceRecord],
     model: &str,
 ) -> Value {
-    let reference_time = reference_time
-        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-        .map(|value| value.to_rfc3339());
+    let reference_time = reference_time.and_then(crate::timefmt::rfc3339_reformat);
     let mut data = json!({"query": query, "records": prepared});
     if let Some(reference_time) = reference_time {
         data["reference_time"] = json!(reference_time);

@@ -9,7 +9,11 @@ fn prepared(query: &str, policy: OperationPolicy, anchor: Option<&str>) -> Prepa
     let reference_time = normalized_reference_time(&payload);
     let mut prepared = PreparedOperation {
         policy,
-        plan: loomem_core::search::plan_operation(query, reference_time, policy),
+        plan: loomem_core::search::plan_operation(
+            query,
+            reference_time.map(|time| (time.timestamp(), time.timestamp_subsec_nanos())),
+            policy,
+        ),
         reference_time,
         fallback: None,
         e2_lane: None,

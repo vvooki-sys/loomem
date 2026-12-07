@@ -22,6 +22,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `loomem-core` no longer depends on `chrono`, which is unmaintained
+  (RUSTSEC-2026-0543); `loomem-server` still does. Time formatting, date
+  parsing and calendar arithmetic live in `loomem_core::timefmt`, and every
+  stored or exposed time string is byte-identical. The trade-off: the engine
+  now owns a few hundred lines of calendar code instead of a dependency. It
+  is pinned by goldens recorded from the previous chrono-based
+  implementation (the generator is kept in `tools/timefmt-golden-gen`) and
+  by round-trip tests over every day within ±10,000 years of 1970. One
+  behaviour change, in `date_resolver`: every relative-date phrase (days,
+  weeks, months, yesterday/tomorrow, last week/month, last weekday) is now
+  checked. A phrase whose shift leaves the supported calendar or whose
+  amount does not fit ("99999999999 days ago", "3000000000 months ago",
+  "yesterday" on the earliest date) resolves to no date instead of
+  panicking. A week or month count that overflowed used to panic in debug
+  builds and, in release builds, wrap to a wrong date (for months even a
+  future one); it now resolves to no date. A month shift that crosses into
+  a negative year ("24316 months ago"), which used to panic in debug builds
+  and resolve to no date in release builds, now gives that proleptic date.
+  Four public functions now take primitive values:
+  `search::operation::plan` takes the reference time as
+  `timefmt::UnixInstant` (unix seconds and nanoseconds, a leap second as
+  nanoseconds of one billion or more, so a reference such as
+  `23:59:60Z` selects the same days as before),
+  `HybridSearchEngine::with_fixed_time` (feature `evaluation`) takes unix
+  seconds, and `event_date::extract_event_date` and
+  `date_resolver::resolve_date` use `timefmt::Ymd` dates.
+
 - A failed LLM chat call writes one WARN line, not two or more. The
   provider-level `LLM chat failed: …` line (transport error or non-2xx
   status) is now DEBUG, like the `LLM chat: …` line, and keeps provider,
