@@ -11,7 +11,7 @@ struct SystemClock;
 
 impl Clock for SystemClock {
     fn timestamp(&self) -> i64 {
-        crate::evaluation_clock::now().timestamp()
+        crate::evaluation_clock::now().0
     }
 }
 

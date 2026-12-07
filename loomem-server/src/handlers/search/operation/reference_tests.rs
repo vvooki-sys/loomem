@@ -303,14 +303,12 @@ fn request(fields: serde_json::Value) -> SearchRequest {
 
 /// The reference text the E6 lane sends to the model.
 fn model_reference(prepared: &PreparedOperation) -> Option<String> {
-    prepared.reference_time.map(|time| time.to_rfc3339())
+    prepared.reference_rfc3339()
 }
 
 /// The reference text the evaluation evidence records.
 fn evidence_reference(prepared: &PreparedOperation) -> Option<String> {
-    prepared
-        .reference_time
-        .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
+    prepared.evidence_reference_time()
 }
 
 #[test]
