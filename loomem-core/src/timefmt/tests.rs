@@ -1,26 +1,16 @@
 //! Golden tests for `timefmt`.
 //!
 //! The corpora below are the inputs; `tests/fixtures/timefmt_golden.json`
-//! holds the outputs recorded from the current implementation. The ignored
-//! generator rewrites the fixture; the regular test recomputes every row and
-//! compares it with the recorded one.
+//! holds the outputs recorded from the previous library-backed
+//! implementation (its header names the library). The fixture is never
+//! regenerated: the test recomputes every row and compares it byte for byte.
 
 use super::*;
 use serde_json::{json, Value};
 
 const FIXTURE: &str = include_str!("../../tests/fixtures/timefmt_golden.json");
-const FIXTURE_PATH: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/timefmt_golden.json"
-);
-const COMMENT: &str = "Golden outputs for loomem-core/src/timefmt.rs. Generated from \
-the chrono 0.4.45 implementation by the ignored test \
-timefmt::tests::regenerate_timefmt_golden. All inputs are synthetic. Once the \
-implementation no longer uses chrono, do not regenerate: the file exists to prove \
-the new implementation produces the same bytes.";
-const LIBRARY: &str = "chrono 0.4.45";
 
-/// Last second of the latest UTC instant the current library represents
+/// Last second of the latest supported UTC instant
 /// (year 262142-12-31T23:59:59).
 const LIB_MAX_SECS: i64 = 8_210_266_876_799;
 /// First second of the earliest representable instant (year -262143-01-01).
@@ -521,39 +511,6 @@ fn golden_tables() -> Vec<Value> {
     tables
 }
 
-/// Pretty top level, one compact line per row, so diffs stay readable.
-fn render(tables: &[Value]) -> String {
-    let mut out = format!("{{\n  \"_comment\": {},\n", json!(COMMENT));
-    out.push_str(&format!(
-        "  \"library\": {},\n  \"tables\": [\n",
-        json!(LIBRARY)
-    ));
-    let blocks: Vec<String> = tables
-        .iter()
-        .map(|t| {
-            let rows = t["rows"].as_array().expect("rows array");
-            let lines: Vec<String> = rows.iter().map(|r| format!("        {r}")).collect();
-            format!(
-                "    {{\n      \"name\": {},\n      \"input\": {},\n      \"rows\": [\n{}\n      ]\n    }}",
-                t["name"],
-                t["input"],
-                lines.join(",\n")
-            )
-        })
-        .collect();
-    out.push_str(&blocks.join(",\n"));
-    out.push_str("\n  ]\n}\n");
-    out
-}
-
-/// Rewrites the fixture from the current implementation.
-/// Run explicitly: `cargo test -p loomem-core --lib timefmt -- --ignored`.
-#[test]
-#[ignore = "generator: rewrites tests/fixtures/timefmt_golden.json"]
-fn regenerate_timefmt_golden() {
-    std::fs::write(FIXTURE_PATH, render(&golden_tables())).expect("write golden fixture");
-}
-
 #[test]
 fn timefmt_matches_golden() {
     let recorded: Value = serde_json::from_str(FIXTURE).expect("parse golden fixture");
@@ -583,4 +540,27 @@ fn every_table_has_rows() {
         let rows = t["rows"].as_array().expect("rows");
         assert!(!rows.is_empty(), "empty table {}", t["name"]);
     }
+}
+
+#[test]
+fn date_min_is_the_first_supported_day() {
+    assert!(date_is_valid(DATE_MIN));
+    assert_eq!(date_pred(DATE_MIN), None);
+}
+
+/// Shape only: the helpers read the wall clock, so their values are not pinned.
+#[test]
+fn clock_helpers_use_the_pinned_formats() {
+    let (secs, nanos) = now();
+    assert!(nanos < 1_000_000_000);
+    assert!(instant_from_unix(secs, nanos).is_some());
+    assert!(now_secs().abs_diff(secs.cast_unsigned()) <= 1);
+    let today = today();
+    assert!(parse_ymd_dashed(&today).is_some_and(|d| date_ymd(d).as_deref() == Some(&today)));
+    assert!(parse_rfc3339(&now_rfc3339()).is_some_and(|(_, _, offset)| offset == 0));
+    let millis = now_rfc3339_millis_z();
+    assert!(millis.ends_with('Z') && parse_rfc3339(&millis).is_some());
+    let stamp = now_checkpoint_stamp();
+    assert_eq!(stamp.len(), 17);
+    assert!(parse_ymd_dashed(&stamp[..10]).is_some());
 }
