@@ -21,6 +21,8 @@ const REVOKE_DEFERRED_MARKER: &str = "LOOMEM_HOSTED_REVOKE_DEFERRED";
 const DEFERRED_DROPPED_MARKER: &str = "LOOMEM_HOSTED_DEFERRED_DROPPED";
 const DEFERRED_CLOSED_MARKER: &str = "LOOMEM_HOSTED_DEFERRED_CLOSED";
 const DURABLE_HOLD_MARKER: &str = "LOOMEM_HOSTED_HOLD_DURABLE";
+/// The only model key the engine child sees; it is not a real key.
+const SYNTHETIC_MODEL_KEY: &str = "synthetic-test-key";
 
 /// Loopback chat-completions endpoint that merges every subject and flags
 /// each source it was shown as contradicted.
@@ -82,6 +84,13 @@ fn dream_reply(request: &Value) -> Value {
     })
 }
 
+/// Settings under which one store arms an auto-dream.
+const AUTO_DREAM_EDITS: &[(&str, &str)] = &[
+    ("min_group_size = 2", "min_group_size = 1"),
+    ("auto_trigger_threshold = 50", "auto_trigger_threshold = 1"),
+    ("auto_cooldown_secs = 900", "auto_cooldown_secs = 0"),
+];
+
 fn write_config(dir: &Path) -> PathBuf {
     write_config_with(dir, &[])
 }
@@ -110,6 +119,17 @@ fn write_config_with(dir: &Path, edits: &[(&str, &str)]) -> PathBuf {
         &mut text,
         "entities_file = \"entities.toml\"",
         &format!("entities_file = \"{}\"", entities.display()),
+    );
+    // Only the dream call goes to the loopback mock (through the evaluation
+    // URL override). Any other chat call the engine might make (contradiction,
+    // memory generation, profile) must not leave the machine: point the
+    // provider at a loopback port nothing listens on. OpenAI embeddings stay
+    // off with `vector_enabled` and the scheduler off. `Engine::start` checks
+    // all of this on the written file (`off_machine_routes`).
+    replace_once(
+        &mut text,
+        "base_url = \"https://api.openai.com/v1\"",
+        "base_url = \"http://127.0.0.1:9/v1\"",
     );
     for section in [
         "[scheduler]",
@@ -144,6 +164,114 @@ fn disable_section(text: &mut String, header: &str) {
     text.replace_range(at..at + "enabled = true".len(), "enabled = false");
 }
 
+/// Why an engine started on `config` with `dream_url` could send a model
+/// request off this machine; empty when it cannot. Reads the written file
+/// through `Config::load`, the loader the engine binary uses, so a dropped
+/// rewrite of the reference config shows up here, before any engine starts.
+fn off_machine_routes(config: &Path, dream_url: &str) -> Vec<String> {
+    let config = loomem_core::Config::load(config).expect("load written config");
+    let llm = &config.llm;
+    let mut found = Vec::new();
+    // Chat calls other than the dream go to the active provider. Resolved
+    // with every key variable set, so a missing key cannot hide its URL.
+    match loomem_core::llm_provider::resolve(
+        &llm.provider,
+        &llm.providers,
+        llm.api_key.as_deref(),
+        &llm.api_key_env,
+        |_| Some(SYNTHETIC_MODEL_KEY.to_string()),
+    ) {
+        Ok(provider) => {
+            let url = provider.chat_completions_url();
+            if !is_loopback(&url) {
+                found.push(format!(
+                    "active provider {} sends chat to {url}",
+                    provider.name
+                ));
+            }
+        }
+        Err(error) => found.push(format!("active provider does not resolve: {error}")),
+    }
+    for (name, entry) in &llm.providers {
+        if !is_loopback(&entry.base_url) {
+            found.push(format!(
+                "llm.providers.{name}.base_url is {}",
+                entry.base_url
+            ));
+        }
+    }
+    // The dream call goes to the evaluation override instead.
+    if !is_loopback(dream_url) {
+        found.push(format!("LOOMEM_EVALUATION_DREAM_URL is {dream_url}"));
+    }
+    // OpenAI embeddings use a fixed URL no `base_url` reaches, and the child
+    // holds a key for them. Without vectors there is no embedding queue and
+    // no ingest embedding; without the scheduler no consolidation embedding.
+    if config.storage.vector_enabled {
+        found.push("storage.vector_enabled is on".to_string());
+    }
+    if config.scheduler.enabled {
+        found.push("scheduler.enabled is on".to_string());
+    }
+    found
+}
+
+fn is_loopback(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .is_ok_and(|url| url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
+}
+
+/// The guard sees what `Engine::start` would send off the machine. Runs no
+/// engine: the written configs of every test are clean, while the reference
+/// config, an undone loopback rewrite, a fallback to the built-in provider,
+/// vectors turned on and a remote dream URL are each reported. Each written
+/// config replaces the previous one, so each is checked right away.
+#[test]
+fn engine_config_keeps_every_model_route_on_loopback() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dream_url = "http://127.0.0.1:9/v1/chat/completions";
+    let clean = write_config(temp.path());
+    assert_eq!(off_machine_routes(&clean, dream_url), Vec::<String>::new());
+    let found = off_machine_routes(&clean, "https://api.example/v1/chat/completions");
+    assert!(found.iter().any(|v| v.contains("DREAM_URL")), "{found:?}");
+    let auto = write_config_with(temp.path(), AUTO_DREAM_EDITS);
+    assert_eq!(off_machine_routes(&auto, dream_url), Vec::<String>::new());
+
+    let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../config.toml");
+    let found = off_machine_routes(&reference, dream_url);
+    for expected in ["active provider", "base_url", "vector_enabled", "scheduler"] {
+        assert!(
+            found.iter().any(|v| v.contains(expected)),
+            "{expected}: {found:?}"
+        );
+    }
+    for (old, new, expected) in [
+        (
+            "base_url = \"http://127.0.0.1:9/v1\"",
+            "base_url = \"https://api.example/v1\"",
+            "active provider",
+        ),
+        // The active "openai" then falls back to the built-in provider.
+        (
+            "[llm.providers.openai]",
+            "[llm.providers.spare]",
+            "active provider",
+        ),
+        (
+            "vector_enabled = false",
+            "vector_enabled = true",
+            "vector_enabled",
+        ),
+    ] {
+        let config = write_config_with(temp.path(), &[(old, new)]);
+        let found = off_machine_routes(&config, dream_url);
+        assert!(
+            found.iter().any(|v| v.contains(expected)),
+            "{new}: {found:?}"
+        );
+    }
+}
+
 struct Engine {
     child: Child,
     stdin: ChildStdin,
@@ -154,13 +282,19 @@ struct Engine {
 
 impl Engine {
     fn start(root: &Path, config: &Path, llm_url: &str) -> Self {
+        let found = off_machine_routes(config, llm_url);
+        assert_eq!(
+            found,
+            Vec::<String>::new(),
+            "engine could reach a remote model"
+        );
         let mut child = Command::new(env!("CARGO_BIN_EXE_hosted_shared_engine"))
             .arg(root)
             .arg(config)
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", std::env::var("HOME").unwrap_or_default())
-            .env("OPENAI_API_KEY", "synthetic-test-key")
+            .env("OPENAI_API_KEY", SYNTHETIC_MODEL_KEY)
             .env("LOOMEM_EVALUATION_DREAM_URL", llm_url)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -519,14 +653,7 @@ fn second_dream_on_a_busy_stream_is_skipped_without_an_llm_call() {
 fn revocation_drops_deferred_work_tracked_by_a_durable_job() {
     let llm = start_mock_llm();
     let temp = tempfile::tempdir().expect("tempdir");
-    let config = write_config_with(
-        temp.path(),
-        &[
-            ("min_group_size = 2", "min_group_size = 1"),
-            ("auto_trigger_threshold = 50", "auto_trigger_threshold = 1"),
-            ("auto_cooldown_secs = 900", "auto_cooldown_secs = 0"),
-        ],
-    );
+    let config = write_config_with(temp.path(), AUTO_DREAM_EDITS);
     let mut engine = Engine::start(&temp.path().join("engine"), &config, &llm.url);
 
     // Control: in this configuration one store arms an auto-dream that calls

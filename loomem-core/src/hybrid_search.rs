@@ -726,10 +726,10 @@ pub fn attribution_multiplier(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    pub(super) fn test_config() -> Config {
+    pub(crate) fn test_config() -> Config {
         Config {
             storage: crate::config::StorageConfig {
                 data_dir: "./data".into(),
@@ -796,7 +796,7 @@ mod tests {
             advisor: crate::config::AdvisorConfig::default(),
             worker: crate::config::WorkerConfig::default(),
             scheduler: crate::config::SchedulerConfig { enabled: false },
-            llm: crate::config::LlmConfig::default(),
+            llm: crate::test_no_model_key::llm_config(),
             server: crate::config::ServerConfig {
                 host: "127.0.0.1".into(),
                 port: 3030,

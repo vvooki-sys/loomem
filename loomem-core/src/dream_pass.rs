@@ -354,13 +354,22 @@ mod tests {
             store,
             tantivy: Arc::new(tokio::sync::Mutex::new(tantivy)),
             client,
-            llm_config: LlmConfig::default(),
+            llm_config: crate::test_no_model_key::llm_config(),
             dream_config: DreamConfig::default(),
             pii_filter: Arc::new(PiiFilter::new(PiiConfig::default()).expect("pii filter")),
             intent_log: None,
             embedding_queue: None,
             workers: build_registry(&WorkerConfig::default(), 86_400, 3_600, 86_400),
         }
+    }
+
+    #[test]
+    fn scheduled_pass_fixture_cannot_see_a_model_key() {
+        let pass = scheduled_pass(&TempDir::new().expect("tempdir"));
+        assert_eq!(
+            crate::test_no_model_key::violations(&pass.llm_config),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

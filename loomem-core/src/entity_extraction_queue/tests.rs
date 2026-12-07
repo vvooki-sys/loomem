@@ -19,7 +19,7 @@ fn fixture() -> (tempfile::TempDir, Worker, Chunk) {
     store.store_chunk(&chunk).unwrap();
     let http_client = reqwest::Client::new();
     let context = EntityExtractionWorkerContext {
-        llm_config: LlmConfig::default(),
+        llm_config: crate::test_no_model_key::llm_config(),
         cost_tracker: Arc::new(CostTracker::new(
             store.clone(),
             Default::default(),
@@ -47,6 +47,13 @@ fn fixture() -> (tempfile::TempDir, Worker, Chunk) {
         pending: Arc::new(AtomicUsize::new(0)),
     };
     (dir, worker, chunk)
+}
+
+#[test]
+fn worker_fixture_cannot_see_a_model_key() {
+    let (_dir, worker, _chunk) = fixture();
+    let found = crate::test_no_model_key::violations(&worker.context.llm_config);
+    assert_eq!(found, Vec::<String>::new());
 }
 
 async fn queued(worker: &Worker, chunk: &Chunk) -> ExtractRequest {

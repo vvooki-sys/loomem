@@ -22,6 +22,9 @@ const EXPECT_ENABLED: &str = "LOOMEM_AT_REST_EXPECT_ENABLED";
 const KEY_A: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 const MAGIC: [u64; 4] = [0xFF, 0x4C, 0x4F, 0x4F];
 
+/// An API-key variable that is never set.
+const NO_MODEL_KEY_ENV: &str = "LOOMEM_TEST_NO_MODEL_KEY";
+
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 struct EnvGuard {
@@ -63,6 +66,12 @@ fn config(root: &Path) -> Config {
     let mut config = Config::load(&reference).expect("reference config");
     let entities = root.join("entities.toml");
     std::fs::write(&entities, "").unwrap();
+    // The shipped config names `OPENAI_API_KEY`; keep the real key out of reach.
+    config.llm.api_key = None;
+    config.llm.api_key_env = NO_MODEL_KEY_ENV.into();
+    for entry in config.llm.providers.values_mut() {
+        entry.api_key_env = Some(NO_MODEL_KEY_ENV.into());
+    }
     config.llm.embedding_provider = "openai".into();
     config.storage.vector_enabled = false;
     config.search.entities_file = entities.to_string_lossy().into_owned();
@@ -74,6 +83,22 @@ fn config(root: &Path) -> Config {
     config.dream.enabled = false;
     config.pii.blocklist_file = root.join("blocklist.txt").to_string_lossy().into_owned();
     config
+}
+
+/// The fixture starts from the shipped config; no real key variable may
+/// survive in it, so no test of this binary can reach a model.
+#[test]
+fn fixture_config_names_only_the_never_set_key_variable() {
+    let root = tempfile::tempdir().unwrap();
+    let llm = config(root.path()).llm;
+    assert_eq!(llm.api_key, None);
+    assert_eq!(llm.api_key_env, NO_MODEL_KEY_ENV);
+    assert!(!llm.providers.is_empty());
+    assert!(llm
+        .providers
+        .values()
+        .all(|entry| entry.api_key_env.as_deref() == Some(NO_MODEL_KEY_ENV)));
+    assert!(!llm.completions_key_present());
 }
 
 struct Client {
