@@ -4,7 +4,7 @@
 //! Used by the consolidation pipeline to anchor events in time.
 //! Pure Rust, zero LLM cost. Supports Polish and English.
 
-use chrono::{Datelike, NaiveDate, Weekday};
+use crate::timefmt::{self, Ymd};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -96,42 +96,42 @@ fn parse_english_month(name: &str) -> Option<u32> {
     }
 }
 
-fn parse_weekday_en(name: &str) -> Option<Weekday> {
+/// Day of the week counted from Monday = 0.
+fn parse_weekday_en(name: &str) -> Option<u32> {
     match name {
-        "monday" => Some(Weekday::Mon),
-        "tuesday" => Some(Weekday::Tue),
-        "wednesday" => Some(Weekday::Wed),
-        "thursday" => Some(Weekday::Thu),
-        "friday" => Some(Weekday::Fri),
-        "saturday" => Some(Weekday::Sat),
-        "sunday" => Some(Weekday::Sun),
+        "monday" => Some(0),
+        "tuesday" => Some(1),
+        "wednesday" => Some(2),
+        "thursday" => Some(3),
+        "friday" => Some(4),
+        "saturday" => Some(5),
+        "sunday" => Some(6),
         _ => None,
     }
 }
 
-fn parse_weekday_pl(name: &str) -> Option<Weekday> {
+fn parse_weekday_pl(name: &str) -> Option<u32> {
     let normalized = name
         .replace('ł', "l")
         .replace('ś', "s")
         .replace('ą', "a")
         .replace('ę', "e");
     match normalized.as_str() {
-        "poniedzialek" => Some(Weekday::Mon),
-        "wtorek" => Some(Weekday::Tue),
-        "srode" | "sroda" => Some(Weekday::Wed),
-        "czwartek" => Some(Weekday::Thu),
-        "piatek" => Some(Weekday::Fri),
-        "sobote" | "sobota" => Some(Weekday::Sat),
-        "niedziele" | "niedziela" => Some(Weekday::Sun),
+        "poniedzialek" => Some(0),
+        "wtorek" => Some(1),
+        "srode" | "sroda" => Some(2),
+        "czwartek" => Some(3),
+        "piatek" => Some(4),
+        "sobote" | "sobota" => Some(5),
+        "niedziele" | "niedziela" => Some(6),
         _ => None,
     }
 }
 
-/// Find the most recent past occurrence of a weekday, strictly before anchor.
-/// If anchor IS that weekday, returns 7 days ago (previous week).
-fn last_weekday(anchor: NaiveDate, target: Weekday) -> NaiveDate {
-    let anchor_wd = anchor.weekday().num_days_from_monday();
-    let target_wd = target.num_days_from_monday();
+/// Find the most recent past occurrence of a weekday (Monday = 0), strictly
+/// before anchor. If anchor IS that weekday, returns 7 days ago (previous week).
+fn last_weekday(anchor: Ymd, target_wd: u32) -> Option<Ymd> {
+    let anchor_wd = timefmt::date_weekday_from_monday(anchor)?;
     let days_back = if anchor_wd >= target_wd {
         let diff = anchor_wd - target_wd;
         if diff == 0 {
@@ -142,20 +142,25 @@ fn last_weekday(anchor: NaiveDate, target: Weekday) -> NaiveDate {
     } else {
         7 - (target_wd - anchor_wd)
     };
-    anchor - chrono::Days::new(days_back as u64)
+    timefmt::date_minus_days(anchor, u64::from(days_back))
 }
 
 /// Resolve nearest past named month+day relative to anchor.
 /// "March 15" on March 10 → previous year's March 15.
-fn resolve_month_day(month: u32, day: u32, anchor: NaiveDate) -> Option<NaiveDate> {
+fn resolve_month_day(month: u32, day: u32, anchor: Ymd) -> Option<Ymd> {
     // Try current year first
-    if let Some(date) = NaiveDate::from_ymd_opt(anchor.year(), month, day) {
+    if let Some(date) = valid_date(anchor.0, month, day) {
         if date <= anchor {
             return Some(date);
         }
     }
     // Try previous year
-    NaiveDate::from_ymd_opt(anchor.year() - 1, month, day)
+    valid_date(anchor.0 - 1, month, day)
+}
+
+fn valid_date(year: i32, month: u32, day: u32) -> Option<Ymd> {
+    let date = (year, month, day);
+    timefmt::date_is_valid(date).then_some(date)
 }
 
 // ── Public API ──────────────────────────────────────────────────────
@@ -166,8 +171,13 @@ fn resolve_month_day(month: u32, day: u32, anchor: NaiveDate) -> Option<NaiveDat
 ///
 /// # Arguments
 /// - `raw`: verbatim temporal reference from text (e.g. "yesterday", "2026-03-15", "w zeszły piątek")
-/// - `anchor`: reference date (typically the session/conversation date)
-pub fn resolve_date(raw: &str, anchor: NaiveDate) -> Option<NaiveDate> {
+/// - `anchor`: reference date (typically the session/conversation date);
+///   an invalid calendar date resolves nothing
+pub fn resolve_date(raw: &str, anchor: Ymd) -> Option<Ymd> {
+    resolve_from_valid_anchor(raw, valid_date(anchor.0, anchor.1, anchor.2)?)
+}
+
+fn resolve_from_valid_anchor(raw: &str, anchor: Ymd) -> Option<Ymd> {
     let normalized = raw.trim().to_lowercase();
     let s = normalized.as_str();
 
@@ -178,7 +188,7 @@ pub fn resolve_date(raw: &str, anchor: NaiveDate) -> Option<NaiveDate> {
         let y: i32 = caps[1].parse().ok()?;
         let m: u32 = caps[2].parse().ok()?;
         let d: u32 = caps[3].parse().ok()?;
-        return NaiveDate::from_ymd_opt(y, m, d);
+        return valid_date(y, m, d);
     }
 
     // Dotted: 15.03.2026
@@ -186,7 +196,7 @@ pub fn resolve_date(raw: &str, anchor: NaiveDate) -> Option<NaiveDate> {
         let d: u32 = caps[1].parse().ok()?;
         let m: u32 = caps[2].parse().ok()?;
         let y: i32 = caps[3].parse().ok()?;
-        return NaiveDate::from_ymd_opt(y, m, d);
+        return valid_date(y, m, d);
     }
 
     // Slashed (LongMemEval): "2023/12/15" or "2023/12/15 (Fri) 14:30"
@@ -194,7 +204,7 @@ pub fn resolve_date(raw: &str, anchor: NaiveDate) -> Option<NaiveDate> {
         let y: i32 = caps[1].parse().ok()?;
         let m: u32 = caps[2].parse().ok()?;
         let d: u32 = caps[3].parse().ok()?;
-        return NaiveDate::from_ymd_opt(y, m, d);
+        return valid_date(y, m, d);
     }
 
     // Polish named: "15 marca 2026" or "15 marca"
@@ -203,7 +213,7 @@ pub fn resolve_date(raw: &str, anchor: NaiveDate) -> Option<NaiveDate> {
         let m = parse_polish_month(&caps[2])?;
         if let Some(year_str) = caps.get(3) {
             let y: i32 = year_str.as_str().parse().ok()?;
-            return NaiveDate::from_ymd_opt(y, m, d);
+            return valid_date(y, m, d);
         }
         return resolve_month_day(m, d, anchor);
     }
@@ -214,7 +224,7 @@ pub fn resolve_date(raw: &str, anchor: NaiveDate) -> Option<NaiveDate> {
         let d: u32 = caps[2].parse().ok()?;
         if let Some(year_str) = caps.get(3) {
             let y: i32 = year_str.as_str().parse().ok()?;
-            return NaiveDate::from_ymd_opt(y, m, d);
+            return valid_date(y, m, d);
         }
         return resolve_month_day(m, d, anchor);
     }
@@ -223,24 +233,24 @@ pub fn resolve_date(raw: &str, anchor: NaiveDate) -> Option<NaiveDate> {
 
     match s {
         "today" | "dziś" | "dzisiaj" | "dzis" => return Some(anchor),
-        "yesterday" | "wczoraj" => return Some(anchor - chrono::Days::new(1)),
-        "day before yesterday" | "przedwczoraj" => return Some(anchor - chrono::Days::new(2)),
-        "tomorrow" | "jutro" => return Some(anchor + chrono::Days::new(1)),
+        "yesterday" | "wczoraj" => return timefmt::date_minus_days(anchor, 1),
+        "day before yesterday" | "przedwczoraj" => return timefmt::date_minus_days(anchor, 2),
+        "tomorrow" | "jutro" => return timefmt::date_plus_days(anchor, 1),
         _ => {}
     }
 
     // "last week" / "w zeszłym tygodniu" → Monday of previous week
     if s == "last week" || s == "w zeszłym tygodniu" || s == "w zeszlym tygodniu" {
-        let days_back = u64::from(anchor.weekday().num_days_from_monday()) + 7;
-        return anchor.checked_sub_days(chrono::Days::new(days_back));
+        return timefmt::date_weekday_from_monday(anchor)
+            .and_then(|weekday| timefmt::date_minus_days(anchor, u64::from(weekday) + 7));
     }
 
     // "last month" / "w zeszłym miesiącu"
     if s == "last month" || s == "w zeszłym miesiącu" || s == "w zeszlym miesiacu" {
-        let prev = if anchor.month() == 1 {
-            NaiveDate::from_ymd_opt(anchor.year() - 1, 12, 1)
+        let prev = if anchor.1 == 1 {
+            valid_date(anchor.0 - 1, 12, 1)
         } else {
-            NaiveDate::from_ymd_opt(anchor.year(), anchor.month() - 1, 1)
+            valid_date(anchor.0, anchor.1 - 1, 1)
         };
         return prev;
     }
@@ -250,13 +260,13 @@ pub fn resolve_date(raw: &str, anchor: NaiveDate) -> Option<NaiveDate> {
     // English: "3 days ago"
     if let Some(caps) = RE_N_DAYS_AGO_EN.captures(s) {
         let n: u64 = caps[1].parse().ok()?;
-        return Some(anchor - chrono::Days::new(n));
+        return timefmt::date_minus_days(anchor, n);
     }
 
     // English: "2 weeks ago"
     if let Some(caps) = RE_N_WEEKS_AGO_EN.captures(s) {
         let n: u64 = caps[1].parse().ok()?;
-        return Some(anchor - chrono::Days::new(n * 7));
+        return weeks_ago(anchor, n);
     }
 
     // English: "3 months ago"
@@ -268,13 +278,13 @@ pub fn resolve_date(raw: &str, anchor: NaiveDate) -> Option<NaiveDate> {
     // Polish: "3 dni temu"
     if let Some(caps) = RE_N_DNI_TEMU.captures(s) {
         let n: u64 = caps[1].parse().ok()?;
-        return Some(anchor - chrono::Days::new(n));
+        return timefmt::date_minus_days(anchor, n);
     }
 
     // Polish: "2 tygodnie temu"
     if let Some(caps) = RE_N_TYGODNI_TEMU.captures(s) {
         let n: u64 = caps[1].parse().ok()?;
-        return Some(anchor - chrono::Days::new(n * 7));
+        return weeks_ago(anchor, n);
     }
 
     // Polish: "3 miesiące temu"
@@ -288,41 +298,47 @@ pub fn resolve_date(raw: &str, anchor: NaiveDate) -> Option<NaiveDate> {
     // English: "last Friday"
     if let Some(caps) = RE_LAST_WEEKDAY_EN.captures(s) {
         let wd = parse_weekday_en(&caps[1])?;
-        return Some(last_weekday(anchor, wd));
+        return last_weekday(anchor, wd);
     }
 
     // Polish: "w zeszły piątek"
     if let Some(caps) = RE_LAST_WEEKDAY_PL.captures(s) {
         let wd = parse_weekday_pl(&caps[1])?;
-        return Some(last_weekday(anchor, wd));
+        return last_weekday(anchor, wd);
     }
 
     // ── Unresolvable ──
     None
 }
 
-fn subtract_months(date: NaiveDate, months: u32) -> Option<NaiveDate> {
-    let total_months = date.year() * 12 + date.month0() as i32 - months as i32;
-    let y = total_months / 12;
-    let m = (total_months % 12) as u32 + 1;
-    let d = date.day().min(days_in_month(y, m));
-    NaiveDate::from_ymd_opt(y, m, d)
+/// `weeks` weeks before `anchor`; `None` when the day count overflows or the
+/// result leaves the supported calendar.
+fn weeks_ago(anchor: Ymd, weeks: u64) -> Option<Ymd> {
+    timefmt::date_minus_days(anchor, weeks.checked_mul(7)?)
 }
 
-fn days_in_month(year: i32, month: u32) -> u32 {
-    NaiveDate::from_ymd_opt(year, month + 1, 1)
-        .unwrap_or_else(|| NaiveDate::from_ymd_opt(year + 1, 1, 1).unwrap())
-        .pred_opt()
-        .unwrap()
-        .day()
+/// The same day `months` months earlier, clamped to that month's length;
+/// `None` when the result leaves the supported calendar.
+fn subtract_months(date: Ymd, months: u32) -> Option<Ymd> {
+    let total_months = i64::from(date.0) * 12 + i64::from(date.1) - 1 - i64::from(months);
+    let y = i32::try_from(total_months.div_euclid(12)).ok()?;
+    let m = u32::try_from(total_months.rem_euclid(12)).ok()? + 1;
+    let d = date.2.min(days_in_month(y, m)?);
+    valid_date(y, m, d)
+}
+
+fn days_in_month(year: i32, month: u32) -> Option<u32> {
+    let next = valid_date(year, month + 1, 1).or_else(|| valid_date(year.checked_add(1)?, 1, 1))?;
+    timefmt::date_pred(next).map(|(_, _, day)| day)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn d(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    fn d(y: i32, m: u32, d: u32) -> Ymd {
+        assert!(timefmt::date_is_valid((y, m, d)));
+        (y, m, d)
     }
 
     // Anchor for most tests: 2026-04-05 (Sunday)
@@ -330,7 +346,7 @@ mod tests {
     const fn anchor() -> (i32, u32, u32) {
         (2026, 4, 5)
     }
-    fn a() -> NaiveDate {
+    fn a() -> Ymd {
         d(2026, 4, 5)
     }
 
@@ -549,7 +565,49 @@ mod tests {
 
     #[test]
     fn last_week_outside_calendar_returns_none() {
-        assert_eq!(resolve_date("last week", NaiveDate::MIN), None);
+        assert_eq!(resolve_date("last week", timefmt::DATE_MIN), None);
+    }
+
+    #[test]
+    fn day_shifts_outside_calendar_return_none() {
+        // Each of these used to panic in the date subtraction.
+        assert_eq!(resolve_date("99999999999 days ago", a()), None);
+        assert_eq!(resolve_date("99999999999 dni temu", a()), None);
+        assert_eq!(resolve_date("yesterday", timefmt::DATE_MIN), None);
+        assert_eq!(resolve_date("2 weeks ago", timefmt::DATE_MIN), None);
+        assert_eq!(resolve_date("last Friday", timefmt::DATE_MIN), None);
+        // 7 * n overflows u64 (and used to wrap to 5 days in release builds).
+        assert_eq!(resolve_date("2635249153387078803 weeks ago", a()), None);
+        assert_eq!(resolve_date("2635249153387078803 tygodni temu", a()), None);
+    }
+
+    #[test]
+    fn month_shifts_are_checked() {
+        // Used to overflow i32 (debug panic) or hit an unwrap; far outside the calendar.
+        assert_eq!(resolve_date("2147483648 months ago", a()), None);
+        assert_eq!(resolve_date("3000000000 months ago", a()), None);
+        assert_eq!(resolve_date("4294967295 miesięcy temu", a()), None);
+        // Crossing into year -1 used to panic in debug builds; it is a valid date.
+        assert_eq!(resolve_date("24316 months ago", a()), Some(d(-1, 12, 5)));
+        assert_eq!(resolve_date("24315 months ago", a()), Some(d(0, 1, 5)));
+        // Ordinary shifts on both sides of a year boundary.
+        assert_eq!(resolve_date("4 months ago", a()), Some(d(2025, 12, 5)));
+        assert_eq!(resolve_date("3 months ago", a()), Some(d(2026, 1, 5)));
+        assert_eq!(
+            resolve_date("1 month ago", d(2026, 1, 31)),
+            Some(d(2025, 12, 31))
+        );
+        assert_eq!(
+            resolve_date("1 month ago", d(2026, 3, 31)),
+            Some(d(2026, 2, 28))
+        );
+        assert_eq!(resolve_date("1 month ago", timefmt::DATE_MIN), None);
+    }
+
+    #[test]
+    fn invalid_anchor_resolves_nothing() {
+        assert_eq!(resolve_date("today", (2026, 2, 30)), None);
+        assert_eq!(resolve_date("2026-03-15", (2026, 13, 1)), None);
     }
 
     #[test]

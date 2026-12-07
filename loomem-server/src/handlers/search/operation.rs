@@ -137,7 +137,7 @@ pub(super) fn prepare(
             policy: payload.operation_policy,
             plan: loomem_core::search::plan_operation(
                 &payload.query,
-                reference_time,
+                reference_time.map(|time| time.timestamp()),
                 payload.operation_policy,
             ),
             reference_time,
@@ -160,7 +160,7 @@ fn prepare_e2(
     let reference_time = normalized_reference_time(payload);
     let plan = loomem_core::search::plan_operation(
         &payload.query,
-        reference_time,
+        reference_time.map(|time| time.timestamp()),
         payload.operation_policy,
     );
     let gate_fallback = gate(config, payload, limit, streams).flatten();

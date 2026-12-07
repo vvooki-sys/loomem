@@ -19,8 +19,8 @@
 //!   `memory_store` content is assumed unique, so a cache would only add a
 //!   staleness hazard (see /90 cache-key-by-model lesson) without hits.
 
+use crate::timefmt::{self, Ymd};
 use anyhow::Result;
-use chrono::{Datelike, NaiveDate};
 use reqwest::Client;
 use serde::Deserialize;
 use std::time::Duration;
@@ -67,7 +67,7 @@ struct EventDateResponse {
 }
 
 /// Probe `content` for an absolute event date. Returns the parsed
-/// `NaiveDate` on success, `None` for timeless facts, LLM failures, or
+/// `(year, month, day)` on success, `None` for timeless facts, LLM failures, or
 /// missing API key. Anchor date is used to resolve relative expressions
 /// like "yesterday" — pass today's ISO date for live-ingest paths.
 ///
@@ -80,7 +80,7 @@ pub async fn extract_event_date(
     model: &str,
     content: &str,
     anchor_date: &str,
-) -> Option<NaiveDate> {
+) -> Option<Ymd> {
     if content.trim().len() < 8 {
         return None;
     }
@@ -103,7 +103,7 @@ async fn call_llm(
     model: &str,
     system_prompt: &str,
     content: &str,
-) -> Result<Option<NaiveDate>> {
+) -> Result<Option<Ymd>> {
     let body = provider.chat_body(serde_json::json!({
         "model": model,
         "messages": [
@@ -164,13 +164,10 @@ async fn call_llm(
 
 /// Parse `YYYY-MM-DD` and clamp to a plausible year range. Defends against
 /// LLM hallucinations like `0001-01-01` or `9999-12-31`.
-fn parse_and_validate(s: &str) -> Option<NaiveDate> {
-    let date = NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok()?;
-    if !(1900..=2100).contains(&date.year()) {
-        debug!(
-            "extract_event_date: rejecting out-of-range year {}",
-            date.year()
-        );
+fn parse_and_validate(s: &str) -> Option<Ymd> {
+    let date = timefmt::parse_ymd_dashed(s.trim())?;
+    if !(1900..=2100).contains(&date.0) {
+        debug!("extract_event_date: rejecting out-of-range year {}", date.0);
         return None;
     }
     Some(date)
@@ -183,7 +180,7 @@ mod tests {
     #[test]
     fn parse_and_validate_accepts_recent_iso_date() {
         let d = parse_and_validate("1992-12-01").unwrap();
-        assert_eq!(d.format("%Y-%m-%d").to_string(), "1992-12-01");
+        assert_eq!(timefmt::date_ymd(d).unwrap(), "1992-12-01");
     }
 
     #[test]

@@ -1,5 +1,4 @@
 //! Injectable scoring time, isolated from operation reference dates.
-use chrono::Utc;
 use tracing::debug;
 
 use super::HybridSearchEngine;
@@ -10,23 +9,25 @@ pub(super) enum SearchClock {
     #[default]
     System,
     #[cfg(feature = "evaluation")]
-    Fixed(chrono::DateTime<Utc>),
+    /// Unix seconds.
+    Fixed(i64),
 }
 
 impl SearchClock {
     fn timestamp(&self) -> i64 {
         match self {
-            Self::System => Utc::now().timestamp(),
+            Self::System => crate::timefmt::now().0,
             #[cfg(feature = "evaluation")]
-            Self::Fixed(time) => time.timestamp(),
+            Self::Fixed(time) => *time,
         }
     }
 }
 
 impl HybridSearchEngine {
-    /// Freeze scoring time for reproducible evaluation; decay remains enabled.
+    /// Freeze scoring time (unix seconds) for reproducible evaluation; decay
+    /// remains enabled.
     #[cfg(feature = "evaluation")]
-    pub fn with_fixed_time(config: crate::config::Config, time: chrono::DateTime<Utc>) -> Self {
+    pub fn with_fixed_time(config: crate::config::Config, time: i64) -> Self {
         Self {
             config,
             clock: SearchClock::Fixed(time),
@@ -69,11 +70,11 @@ mod tests {
 
     #[test]
     fn fixed_clock_keeps_decay_enabled_and_identical_across_engines() {
-        let time = chrono::DateTime::from_timestamp(1_792_430_400, 0).unwrap();
+        let time = 1_792_430_400;
         let config = crate::hybrid_search::tests::test_config();
         let first = HybridSearchEngine::with_fixed_time(config.clone(), time);
         let second = HybridSearchEngine::with_fixed_time(config.clone(), time);
-        let yesterday = time.timestamp() - 86_400;
+        let yesterday = time - 86_400;
         let expected = (-config.search.decay.l0_lambda).exp();
         for _ in 0..3 {
             let decay = first.compute_time_decay(yesterday, 0, &config.search.decay);
@@ -84,9 +85,6 @@ mod tests {
             );
             assert!(decay < 1.0);
         }
-        assert_eq!(
-            first.compute_time_decay(time.timestamp(), 0, &config.search.decay),
-            1.0
-        );
+        assert_eq!(first.compute_time_decay(time, 0, &config.search.decay), 1.0);
     }
 }
