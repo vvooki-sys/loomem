@@ -354,7 +354,7 @@ mod tests {
             store,
             tantivy: Arc::new(tokio::sync::Mutex::new(tantivy)),
             client,
-            llm_config: LlmConfig::default(),
+            llm_config: crate::test_no_model_key::llm_config(),
             dream_config: DreamConfig::default(),
             pii_filter: Arc::new(PiiFilter::new(PiiConfig::default()).expect("pii filter")),
             intent_log: None,

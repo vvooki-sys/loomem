@@ -19,7 +19,7 @@ fn fixture() -> (tempfile::TempDir, Worker, Chunk) {
     store.store_chunk(&chunk).unwrap();
     let http_client = reqwest::Client::new();
     let context = EntityExtractionWorkerContext {
-        llm_config: LlmConfig::default(),
+        llm_config: crate::test_no_model_key::llm_config(),
         cost_tracker: Arc::new(CostTracker::new(
             store.clone(),
             Default::default(),

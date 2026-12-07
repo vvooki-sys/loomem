@@ -9,11 +9,20 @@ use std::path::Path;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-fn engine(root: &Path) -> SharedEngine {
+/// An API-key variable that is never set.
+const NO_MODEL_KEY_ENV: &str = "LOOMEM_TEST_NO_MODEL_KEY";
+
+fn config(root: &Path) -> Config {
     let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../config.toml");
     let mut config = Config::load(&reference).expect("reference config");
     let entities = root.join("entities.toml");
     std::fs::write(&entities, "").unwrap();
+    // The shipped config names `OPENAI_API_KEY`; keep the real key out of reach.
+    config.llm.api_key = None;
+    config.llm.api_key_env = NO_MODEL_KEY_ENV.into();
+    for entry in config.llm.providers.values_mut() {
+        entry.api_key_env = Some(NO_MODEL_KEY_ENV.into());
+    }
     config.llm.embedding_provider = "openai".into();
     config.storage.vector_enabled = false;
     config.search.entities_file = entities.to_string_lossy().into_owned();
@@ -24,7 +33,27 @@ fn engine(root: &Path) -> SharedEngine {
     config.knowledge_extraction.enabled = false;
     config.dream.enabled = false;
     config.pii.blocklist_file = root.join("blocklist.txt").to_string_lossy().into_owned();
-    SharedEngine::new(&root.join("engine"), config).expect("synthetic engine")
+    config
+}
+
+fn engine(root: &Path) -> SharedEngine {
+    SharedEngine::new(&root.join("engine"), config(root)).expect("synthetic engine")
+}
+
+/// The fixture starts from the shipped config; no real key variable may
+/// survive in it, so no test of this binary can reach a model.
+#[test]
+fn fixture_config_names_only_the_never_set_key_variable() {
+    let root = tempfile::tempdir().unwrap();
+    let llm = config(root.path()).llm;
+    assert_eq!(llm.api_key, None);
+    assert_eq!(llm.api_key_env, NO_MODEL_KEY_ENV);
+    assert!(!llm.providers.is_empty());
+    assert!(llm
+        .providers
+        .values()
+        .all(|entry| entry.api_key_env.as_deref() == Some(NO_MODEL_KEY_ENV)));
+    assert!(!llm.completions_key_present());
 }
 
 struct Client {

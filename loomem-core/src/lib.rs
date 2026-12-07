@@ -62,6 +62,8 @@ pub mod stream_stats;
 pub mod tantivy_index;
 #[cfg(test)]
 pub(crate) mod test_http;
+#[cfg(test)]
+pub(crate) mod test_no_model_key;
 pub mod timefmt;
 pub mod vector_search;
 pub mod workers_registry;

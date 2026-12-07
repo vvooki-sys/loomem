@@ -335,7 +335,11 @@ fn probe_config() -> loomem_core::config::Config {
         advisor: loomem_core::config::AdvisorConfig::default(),
         worker: loomem_core::config::WorkerConfig::default(),
         scheduler: loomem_core::config::SchedulerConfig { enabled: false },
-        llm: loomem_core::config::LlmConfig::default(),
+        llm: loomem_core::config::LlmConfig {
+            api_key: None,
+            api_key_env: "LOOMEM_TEST_NO_MODEL_KEY".to_string(),
+            ..Default::default()
+        },
         server: loomem_core::config::ServerConfig {
             host: "127.0.0.1".into(),
             port: 3030,

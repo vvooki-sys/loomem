@@ -398,7 +398,7 @@ mod tests {
         let queue = spawn_worker(
             store,
             reqwest::Client::new(),
-            LlmConfig::default(),
+            crate::test_no_model_key::llm_config(),
             EmbeddingQueueConfig {
                 batch_size: 50,
                 flush_interval_secs: 3600,
@@ -483,7 +483,7 @@ mod tests {
             &mut batch,
             &store,
             &reqwest::Client::new(),
-            &LlmConfig::default(),
+            &crate::test_no_model_key::llm_config(),
             &Some(Arc::new(embedder)),
         )
         .await;

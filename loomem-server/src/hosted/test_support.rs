@@ -11,6 +11,7 @@ fn config(root: &Path) -> Config {
     let entities = root.join("entities.toml");
     std::fs::write(&entities, "").expect("write empty entities file");
     let mut config = Config::load(&path).expect("load reference config");
+    crate::test_no_model_key::without_model_key(&mut config.llm);
     config.llm.embedding_provider = "openai".into();
     config.storage.vector_enabled = false;
     config.search.entities_file = entities.to_string_lossy().into_owned();
@@ -37,4 +38,13 @@ pub(super) async fn new_engine_with(
     let engine =
         SharedEngine::new(&root.path().join("engine"), config).expect("open shared engine");
     (root, engine)
+}
+
+/// The fixture starts from the shipped config, which names `OPENAI_API_KEY`;
+/// no real key variable may survive in it.
+#[test]
+fn fixture_config_cannot_see_a_model_key() {
+    let root = tempfile::tempdir().expect("temporary engine root");
+    let found = crate::test_no_model_key::violations(&config(root.path()).llm);
+    assert_eq!(found, Vec::<String>::new());
 }

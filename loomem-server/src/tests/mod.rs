@@ -217,7 +217,7 @@ pub(crate) fn make_test_app_cfg(config: loomem_core::Config) -> (axum::Router, A
 
 /// Build a minimal `Config` for tests. Mirrors the test_config() pattern
 /// from loomem-core's hybrid_search tests.
-fn test_config() -> loomem_core::Config {
+pub(crate) fn test_config() -> loomem_core::Config {
     use loomem_core::config as cfg;
     loomem_core::Config {
         storage: cfg::StorageConfig {
@@ -285,7 +285,7 @@ fn test_config() -> loomem_core::Config {
         advisor: cfg::AdvisorConfig::default(),
         worker: cfg::WorkerConfig::default(),
         scheduler: cfg::SchedulerConfig { enabled: false },
-        llm: cfg::LlmConfig::default(),
+        llm: crate::test_no_model_key::llm_config(),
         server: cfg::ServerConfig {
             host: "127.0.0.1".into(),
             port: 3030,
