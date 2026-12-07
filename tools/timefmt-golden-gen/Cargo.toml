@@ -15,5 +15,5 @@ description = "Evidence tool: writes the timefmt golden fixture consumed by loom
 [dependencies]
 # The reference implementation. Pinned to the exact version that produced
 # the committed fixture; the fixture documents what *it* printed and parsed.
-chrono = "=0.4.45"
+chrono = { version = "=0.4.45", features = ["serde"] }
 serde_json = "1.0"

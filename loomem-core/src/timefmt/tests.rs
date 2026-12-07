@@ -8,6 +8,8 @@
 use super::*;
 use serde_json::{json, Value};
 
+mod server;
+
 const FIXTURE: &str = include_str!("../../tests/fixtures/timefmt_golden.json");
 
 /// Last second of the latest supported UTC instant
@@ -508,6 +510,7 @@ fn golden_tables() -> Vec<Value> {
     tables.extend(date_tables());
     tables.extend(date_shift_tables());
     tables.extend(parse_tables());
+    tables.extend(server::server_tables());
     tables
 }
 
@@ -563,4 +566,8 @@ fn clock_helpers_use_the_pinned_formats() {
     let stamp = now_checkpoint_stamp();
     assert_eq!(stamp.len(), 17);
     assert!(parse_ymd_dashed(&stamp[..10]).is_some());
+    let compact = today_compact();
+    assert!(parse_ymd_compact(&compact).is_ok_and(|d| date_ymd(d).is_some()));
+    let millis = now_millis();
+    assert!(millis.div_euclid(1000).abs_diff(now().0) <= 1);
 }
