@@ -758,13 +758,17 @@ mod embedding_backfill;
 
 pub async fn embed_missing_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
+    super::ensure_admin(&auth).map_err(|_| StatusCode::FORBIDDEN)?;
     embedding_backfill::run(&state).await
 }
 
 pub async fn retag_all_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<Json<RetagAllResponse>, AppError> {
+    super::ensure_admin(&auth)?;
     tracing::info!("Starting retag-all operation");
 
     let chunks = state.store.get_all_chunks()?;
@@ -806,7 +810,15 @@ pub async fn retag_all_handler(
 
 pub async fn score_all_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
+    super::ensure_admin(&auth).map_err(|_| StatusCode::FORBIDDEN)?;
+    score_all(state).await
+}
+
+/// Body of [`score_all_handler`] after the admin check (kept apart so the
+/// check does not add a branch to this already long function).
+async fn score_all(state: Arc<AppState>) -> Result<Json<serde_json::Value>, StatusCode> {
     if !state.config.storage.vector_enabled {
         return Ok(Json(
             json!({"status": "skipped", "reason": "vector_enabled=false"}),
@@ -992,7 +1004,14 @@ mod tests {
             );
         }
 
-        let resp = retag_all_handler(State(state.clone()))
+        let admin = crate::auth::AuthContext::single_stream(
+            loomem_core::storage::DEFAULT_STREAM_ID,
+            loomem_core::storage::UserRole::Admin,
+            crate::auth::KeyScope::Shared,
+            None,
+            true,
+        );
+        let resp = retag_all_handler(State(state.clone()), axum::Extension(admin))
             .await
             .expect("retag_all_handler");
         assert_eq!(

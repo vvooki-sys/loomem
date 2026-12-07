@@ -87,15 +87,21 @@ pub(crate) fn log_id_prefix(s: &str) -> String {
     }
 }
 
-pub async fn namespaces_handler(State(state): State<Arc<AppState>>) -> Json<NamespacesResponse> {
-    Json(NamespacesResponse {
+pub async fn namespaces_handler(
+    State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
+) -> Result<Json<NamespacesResponse>, AppError> {
+    super::ensure_admin(&auth)?;
+    Ok(Json(NamespacesResponse {
         namespaces: state.config.namespaces.clone(),
-    })
+    }))
 }
 
 pub async fn status_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<Json<StatusResponse>, AppError> {
+    super::ensure_admin(&auth)?;
     let uptime = state.start_time.elapsed().as_secs();
     let config = &state.config;
 
@@ -202,8 +208,11 @@ pub async fn health_handler(State(state): State<Arc<AppState>>) -> Json<HealthRe
 
 pub async fn boost_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
     Json(payload): Json<BoostRequest>,
 ) -> Result<Json<BoostResponse>, AppError> {
+    super::ensure_shared_write(&auth)?;
+    super::ensure_chunk_access(&state, &auth, &payload.id)?;
     state.store.boost_importance(&payload.id)?;
 
     Ok(Json(BoostResponse {
@@ -215,8 +224,12 @@ pub async fn boost_handler(
 
 pub async fn generate_memory_md_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
     Query(params): Query<GenerateMemoryParams>,
 ) -> Result<Json<memory_generator::MemoryProposal>, AppError> {
+    // Admin only: `stream` is a prefix filter and its absence means every
+    // stream, so no single-stream check covers it.
+    super::ensure_admin(&auth)?;
     let config = &state.config.memory_generator;
 
     let user_id = params.user_id.as_deref();
@@ -921,7 +934,9 @@ pub(crate) async fn run_content_type_backfill(
 /// Background job: returns 202 Accepted immediately, processes in batches.
 pub async fn build_graph_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), AppError> {
+    super::ensure_admin(&auth)?;
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     if RUNNING
@@ -1011,6 +1026,16 @@ pub async fn build_graph_handler(
 /// Background job: returns 202 Accepted immediately.
 pub async fn extract_entities_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
+) -> Result<(StatusCode, Json<serde_json::Value>), AppError> {
+    super::ensure_admin(&auth)?;
+    start_entity_extraction(state).await
+}
+
+/// Body of [`extract_entities_handler`] after the admin check (kept apart so
+/// the check does not add a branch to this already long function).
+async fn start_entity_extraction(
+    state: Arc<AppState>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), AppError> {
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1233,7 +1258,9 @@ pub async fn extract_entities_handler(
 /// Background job: returns 202 Accepted immediately.
 pub async fn re_embed_all_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), AppError> {
+    super::ensure_admin(&auth)?;
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     if RUNNING
@@ -1272,7 +1299,9 @@ pub async fn re_embed_all_handler(
 /// Operator tool for fixing Tantivy/RocksDB out-of-sync (cycle/37).
 pub async fn rebuild_tantivy_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), AppError> {
+    super::ensure_admin(&auth)?;
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     if RUNNING
@@ -1320,7 +1349,9 @@ pub async fn rebuild_tantivy_handler(
 /// silent-skip pattern) and the manual /v1/rebuild-tantivy operator tool.
 pub async fn index_sync_health_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    super::ensure_admin(&auth)?;
     let tantivy_docs = {
         let tantivy = state.tantivy.lock().await;
         tantivy.count().unwrap_or(0)
@@ -1374,7 +1405,9 @@ pub async fn graph_entity_handler(
 /// GET /v1/graph/stats — graph statistics.
 pub async fn graph_stats_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    super::ensure_admin(&auth)?;
     let entities = state.graph.count_entities()?;
     let edges = state.graph.count_edges()?;
 
@@ -1387,7 +1420,9 @@ pub async fn graph_stats_handler(
 /// POST /v1/admin/reset-backfill — clear llm_entities backfill markers
 pub async fn reset_backfill_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), AppError> {
+    super::ensure_admin(&auth)?;
     let store = state.store.clone();
     let prefix = b"llm_entities:";
 
@@ -1410,7 +1445,9 @@ pub async fn reset_backfill_handler(
 
 pub async fn reset_importance_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), AppError> {
+    super::ensure_admin(&auth)?;
     let count = state.store.reset_all_importance()?;
     Ok((
         StatusCode::OK,
@@ -1533,8 +1570,11 @@ pub(crate) fn run_event_date_backfill(
 
 pub async fn tag_tier_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
     Json(payload): Json<TagTierRequest>,
 ) -> Result<Json<TagTierResponse>, AppError> {
+    super::ensure_shared_write(&auth)?;
+    super::ensure_chunk_access(&state, &auth, &payload.id)?;
     let valid_tiers = ["core", "pinned", "default", "ephemeral"];
     if !valid_tiers.contains(&payload.tier.as_str()) {
         return Err(AppError::BadRequest(format!(
@@ -1950,8 +1990,10 @@ async fn run_reprocess_loop(
 
 pub async fn reprocess_legacy_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
     Json(payload): Json<ReprocessLegacyRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    super::ensure_admin(&auth)?;
     if !state.config.knowledge_extraction.enabled {
         return Err(AppError::BadRequest(
             "Knowledge extraction is disabled".to_string(),
@@ -1999,8 +2041,20 @@ pub async fn reprocess_legacy_handler(
 
 pub async fn dream_handler(
     State(state): State<Arc<AppState>>,
+    axum::Extension(auth): axum::Extension<AuthContext>,
     Json(payload): Json<super::types::DreamRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let requested = payload
+        .stream
+        .as_deref()
+        .unwrap_or(&state.config.streams.shared);
+    super::ensure_stream_access(&auth, requested)?;
+    // Shared-scope dream is Admin-only, as for MCP `memory_dream`.
+    if auth.scope == crate::auth::KeyScope::Shared && !auth.role.can_dream_shared() {
+        return Err(AppError::Forbidden(
+            "Admin-only on shared scope: memory_dream requires Admin.".into(),
+        ));
+    }
     if !state.config.dream.enabled {
         return Err(AppError::BadRequest("Dream worker is disabled".to_string()));
     }

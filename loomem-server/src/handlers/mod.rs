@@ -68,6 +68,64 @@ pub use workers::{
     admin_workers_resume_handler, admin_workers_resume_one_handler, admin_workers_status_handler,
 };
 
+/// Refuse (403) a caller without admin authority. For handlers that take
+/// the `AuthContext` as an extractor; `admin::require_admin` covers handlers
+/// that take the whole request.
+pub(crate) fn ensure_admin(auth: &crate::auth::AuthContext) -> Result<(), AppError> {
+    if auth.is_admin {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden("Admin access required".into()))
+    }
+}
+
+/// Refuse (403) a non-admin caller unless chunk `id` is stored in the
+/// caller's own stream. An unknown id is refused the same way, so the answer
+/// does not tell whether a chunk exists in another stream.
+pub(crate) fn ensure_chunk_access(
+    state: &crate::AppState,
+    auth: &crate::auth::AuthContext,
+    id: &str,
+) -> Result<(), AppError> {
+    if auth.is_admin {
+        return Ok(());
+    }
+    match state.store.get_chunk(id) {
+        Ok(Some(chunk)) if chunk.stream == auth.stream_id => Ok(()),
+        _ => Err(AppError::Forbidden("access denied".into())),
+    }
+}
+
+/// Refuse a non-admin caller unless `stream` is its own stream
+/// (`auth::validate_stream`): 400 for a malformed stream id, 403 for a
+/// stream the caller has no right to. Admins pass unchecked, as before.
+pub(crate) fn ensure_stream_access(
+    auth: &crate::auth::AuthContext,
+    stream: &str,
+) -> Result<(), AppError> {
+    if auth.is_admin {
+        return Ok(());
+    }
+    crate::auth::validate_stream(auth, Some(stream))
+        .map(|_| ())
+        .map_err(|status| match status {
+            StatusCode::BAD_REQUEST => AppError::BadRequest("Invalid stream id".into()),
+            _ => AppError::Forbidden("Cross-stream access denied".into()),
+        })
+}
+
+/// Refuse (403) a write by a caller whose key is shared-scope and whose role
+/// may not write there — the rule `POST /v1/store` applies.
+pub(crate) fn ensure_shared_write(auth: &crate::auth::AuthContext) -> Result<(), AppError> {
+    if auth.scope == crate::auth::KeyScope::Shared && !auth.role.can_write() {
+        return Err(AppError::Forbidden(
+            "Read-only access: write operations not permitted for Reader role on shared scope."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Shared error type for all handlers.
 #[derive(Debug)]
 pub enum AppError {
