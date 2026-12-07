@@ -111,6 +111,16 @@ fn write_config_with(dir: &Path, edits: &[(&str, &str)]) -> PathBuf {
         "entities_file = \"entities.toml\"",
         &format!("entities_file = \"{}\"", entities.display()),
     );
+    // Only the dream call goes to the loopback mock (through the evaluation
+    // URL override). Any other chat call the engine might make (contradiction,
+    // memory generation, profile) must not leave the machine: point the
+    // provider at a loopback port nothing listens on. Embeddings cannot fire:
+    // `vector_enabled` is off, so there is no embedding queue.
+    replace_once(
+        &mut text,
+        "base_url = \"https://api.openai.com/v1\"",
+        "base_url = \"http://127.0.0.1:9/v1\"",
+    );
     for section in [
         "[scheduler]",
         "[entity_extraction]",
