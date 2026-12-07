@@ -28,6 +28,8 @@ pub mod spa;
 pub mod hosted;
 
 #[cfg(test)]
+mod test_fixture_files;
+#[cfg(test)]
 mod test_no_model_key;
 #[cfg(test)]
 mod tests;

@@ -112,8 +112,11 @@ pub(crate) fn make_test_app() -> (axum::Router, Arc<AppState>) {
 /// Same as [`make_test_app`] but with a caller-supplied `Config`, so tests
 /// that need a non-default toggle (e.g. `profile.enabled = true`) can opt in
 /// without duplicating the wiring.
-pub(crate) fn make_test_app_cfg(config: loomem_core::Config) -> (axum::Router, Arc<AppState>) {
+pub(crate) fn make_test_app_cfg(mut config: loomem_core::Config) -> (axum::Router, Arc<AppState>) {
     let tmp = tempfile::TempDir::new().expect("tempdir");
+    // Profile and manifest caches, the audit log and the other files the
+    // handlers keep under `data_dir` stay in the test's own directory.
+    config.storage.data_dir = tmp.path().join("data");
     let db_cfg = RocksDbConfig {
         max_open_files: 100,
         compression: "none".to_string(),
@@ -186,7 +189,10 @@ pub(crate) fn make_test_app_cfg(config: loomem_core::Config) -> (axum::Router, A
         mcp_sessions: mcp::session::new_session_store(),
         workers,
         deferred: Arc::new(deferred::DeferredTasks::default()),
-        process_diagnostics: true,
+        // `true` appends the store audit log to `memory/audit` relative to the
+        // working directory; `false` keeps it under `data_dir`, as a scope of
+        // the Hosted adapter does.
+        process_diagnostics: false,
         retrieval_counters: Arc::new(handlers::search::RetrievalCounters::default()),
         ambient_cache: Arc::new(loomem_core::ambient::AmbientCache::with_config(
             std::time::Duration::from_secs(60),
