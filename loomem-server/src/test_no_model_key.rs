@@ -9,7 +9,6 @@
 //! A test that needs a provider installs a local stub of its own on top of a
 //! default fixture; the guard covers the defaults, not those stubs.
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use loomem_core::config::LlmConfig;
@@ -54,33 +53,16 @@ fn shipped_llm() -> LlmConfig {
     Config::load(&path).expect("load shipped config.toml").llm
 }
 
-/// Every key variable a fixture must not name: the ones the shipped config
-/// uses (legacy and per provider) and the common providers'.
-fn real_key_variables() -> BTreeSet<String> {
-    let shipped = shipped_llm();
-    let mut names: BTreeSet<String> = KNOWN_PROVIDER_KEY_VARS
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    names.insert(shipped.api_key_env);
-    names.extend(
-        shipped
-            .providers
-            .values()
-            .filter_map(|entry| entry.api_key_env.clone()),
-    );
-    names
-}
-
-/// What lets `llm` resolve a real provider key; empty when it cannot. The
-/// embedding path reads the legacy `api_key_env` (`get_api_key`), the
-/// completions path the active provider's variable, so both are checked.
+/// What lets `llm` resolve a provider key; empty when it cannot. A key
+/// variable is allowed only when it is [`NO_MODEL_KEY_ENV`]: any other name,
+/// known or not, is a violation. The embedding path reads the legacy
+/// `api_key_env` (`get_api_key`), the completions path the active provider's
+/// variable, so both are checked.
 ///
 /// Independent of the environment of the machine: the resolution runs through
-/// the production function with a lookup that holds a dummy key in every real
-/// variable, instead of reading the process environment.
+/// the production function with a lookup that holds a dummy key in every
+/// variable but the sentinel, instead of reading the process environment.
 pub(crate) fn violations(llm: &LlmConfig) -> Vec<String> {
-    let real = real_key_variables();
     let mut found = Vec::new();
     if llm.api_key.as_deref().is_some_and(|key| !key.is_empty()) {
         found.push("llm.api_key is set".to_string());
@@ -92,13 +74,14 @@ pub(crate) fn violations(llm: &LlmConfig) -> Vec<String> {
         }
     }
     for (what, env) in named {
-        if real.contains(env) {
+        if env != NO_MODEL_KEY_ENV {
             found.push(format!("{what} names {env}"));
         }
     }
-    let every_real_variable_set = |name: &str| real.contains(name).then(|| "sk-dummy".to_string());
-    if llm.completions_key_present_with(every_real_variable_set) {
-        found.push("a completions key resolves when every real variable is set".to_string());
+    let every_variable_set =
+        |name: &str| (name != NO_MODEL_KEY_ENV).then(|| "sk-dummy".to_string());
+    if llm.completions_key_present_with(every_variable_set) {
+        found.push("a completions key resolves when every variable is set".to_string());
     }
     found
 }
@@ -178,5 +161,19 @@ mod tests {
             .providers
             .values()
             .all(|entry| entry.api_key_env.as_deref() == Some(NO_MODEL_KEY_ENV)));
+    }
+
+    /// A variable no list knows is still a violation: only the sentinel passes.
+    #[test]
+    fn guard_reports_a_provider_entry_naming_an_unknown_variable() {
+        let mut llm = llm_config();
+        llm.provider = "groq".to_string();
+        llm.providers
+            .insert("groq".to_string(), entry(Some("GROQ_API_KEY")));
+        let found = violations(&llm);
+        assert!(
+            found.iter().any(|v| v.contains("GROQ_API_KEY")),
+            "{found:?}"
+        );
     }
 }
