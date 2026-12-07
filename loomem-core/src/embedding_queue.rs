@@ -318,6 +318,17 @@ fn all_failed(count: usize, reason: &str) -> Vec<Result<Vec<f32>>> {
 mod tests {
     use super::*;
 
+    /// The LLM settings of every worker fixture below.
+    fn fixture_llm_config() -> LlmConfig {
+        crate::test_no_model_key::llm_config()
+    }
+
+    #[test]
+    fn worker_fixtures_cannot_see_a_model_key() {
+        let found = crate::test_no_model_key::violations(&fixture_llm_config());
+        assert_eq!(found, Vec::<String>::new());
+    }
+
     /// A zero batch size or flush interval is clamped to 1 before the worker
     /// loop uses it; sane values pass through unchanged.
     #[test]
@@ -398,7 +409,7 @@ mod tests {
         let queue = spawn_worker(
             store,
             reqwest::Client::new(),
-            crate::test_no_model_key::llm_config(),
+            fixture_llm_config(),
             EmbeddingQueueConfig {
                 batch_size: 50,
                 flush_interval_secs: 3600,
@@ -483,7 +494,7 @@ mod tests {
             &mut batch,
             &store,
             &reqwest::Client::new(),
-            &crate::test_no_model_key::llm_config(),
+            &fixture_llm_config(),
             &Some(Arc::new(embedder)),
         )
         .await;

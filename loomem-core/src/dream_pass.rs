@@ -364,6 +364,15 @@ mod tests {
     }
 
     #[test]
+    fn scheduled_pass_fixture_cannot_see_a_model_key() {
+        let pass = scheduled_pass(&TempDir::new().expect("tempdir"));
+        assert_eq!(
+            crate::test_no_model_key::violations(&pass.llm_config),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
     fn deadline_reached_only_at_or_after_the_instant() {
         let now = Instant::now();
         assert!(!deadline_reached(None, now));

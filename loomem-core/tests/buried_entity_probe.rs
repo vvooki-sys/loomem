@@ -22,6 +22,8 @@
 //!
 //! Run: `cargo test -p loomem-core --test buried_entity_probe -- --nocapture`
 
+mod common;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -279,7 +281,7 @@ struct Env {
 }
 
 fn probe_config() -> loomem_core::config::Config {
-    loomem_core::config::Config {
+    let config = loomem_core::config::Config {
         storage: loomem_core::config::StorageConfig {
             data_dir: "./data".into(),
             rocksdb: rocksdb_config(),
@@ -335,11 +337,7 @@ fn probe_config() -> loomem_core::config::Config {
         advisor: loomem_core::config::AdvisorConfig::default(),
         worker: loomem_core::config::WorkerConfig::default(),
         scheduler: loomem_core::config::SchedulerConfig { enabled: false },
-        llm: loomem_core::config::LlmConfig {
-            api_key: None,
-            api_key_env: "LOOMEM_TEST_NO_MODEL_KEY".to_string(),
-            ..Default::default()
-        },
+        llm: common::llm_config(),
         server: loomem_core::config::ServerConfig {
             host: "127.0.0.1".into(),
             port: 3030,
@@ -367,7 +365,8 @@ fn probe_config() -> loomem_core::config::Config {
         mcp: loomem_core::config::McpConfig::default(),
         fragments: loomem_core::config::FragmentsConfig::default(),
         dream: loomem_core::config::DreamConfig::default(),
-    }
+    };
+    common::checked(config)
 }
 
 /// Cycle/014 WS-1 sweep: swap the fusion engine in place, keeping the (much

@@ -49,6 +49,13 @@ fn fixture() -> (tempfile::TempDir, Worker, Chunk) {
     (dir, worker, chunk)
 }
 
+#[test]
+fn worker_fixture_cannot_see_a_model_key() {
+    let (_dir, worker, _chunk) = fixture();
+    let found = crate::test_no_model_key::violations(&worker.context.llm_config);
+    assert_eq!(found, Vec::<String>::new());
+}
+
 async fn queued(worker: &Worker, chunk: &Chunk) -> ExtractRequest {
     let (tx, mut rx) = mpsc::channel(1);
     let (shutdown, _shutdown_rx) = tokio::sync::broadcast::channel(1);
