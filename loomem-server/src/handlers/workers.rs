@@ -2,7 +2,6 @@ use axum::{
     extract::{Path, Query, State},
     Json,
 };
-use chrono::Utc;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -248,13 +247,14 @@ pub async fn admin_streams_stats_handler(
     Ok(Json(StreamStatsResponse {
         streams,
         total_streams,
-        generated_at: Utc::now().to_rfc3339(),
+        generated_at: loomem_core::timefmt::now_rfc3339(),
     }))
 }
 
 fn epoch_to_rfc3339(secs: u64) -> String {
-    chrono::DateTime::<chrono::Utc>::from_timestamp(secs as i64, 0)
-        .map(|dt| dt.to_rfc3339())
+    // `cast_signed` wraps a value above `i64::MAX` exactly as the `as i64`
+    // this replaced did, so such a value keeps printing the same instant.
+    loomem_core::timefmt::rfc3339_auto(secs.cast_signed(), 0)
         .unwrap_or_else(|| String::from("1970-01-01T00:00:00+00:00"))
 }
 

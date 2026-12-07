@@ -146,8 +146,8 @@ pub(super) fn proximity_multiplier_for(
 /// `u64` narrowing, so pre-1970 event dates are boosted like any other.
 fn event_unix(chunk: &Chunk) -> Option<i64> {
     let raw = chunk.extraction_meta.as_ref()?.event_date.as_deref()?;
-    let day = chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").ok()?;
-    Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp())
+    let day = loomem_core::timefmt::parse_ymd_dashed(raw.trim())?;
+    loomem_core::timefmt::date_at_hms_unix(day, 0, 0, 0)
 }
 
 /// A supplemental operation lane cannot reintroduce a stale indexed event date.

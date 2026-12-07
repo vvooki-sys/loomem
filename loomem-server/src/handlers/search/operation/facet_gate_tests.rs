@@ -1,5 +1,4 @@
 use super::*;
-use chrono::TimeZone;
 
 fn prepared(query: &str, policy: OperationPolicy, anchor: Option<&str>) -> PreparedOperation {
     let payload: SearchRequest = serde_json::from_value(serde_json::json!({
@@ -9,11 +8,7 @@ fn prepared(query: &str, policy: OperationPolicy, anchor: Option<&str>) -> Prepa
     let reference_time = normalized_reference_time(&payload);
     let mut prepared = PreparedOperation {
         policy,
-        plan: loomem_core::search::plan_operation(
-            query,
-            reference_time.map(|time| (time.timestamp(), time.timestamp_subsec_nanos())),
-            policy,
-        ),
+        plan: loomem_core::search::plan_operation(query, reference_time, policy),
         reference_time,
         fallback: None,
         e2_lane: None,
@@ -115,7 +110,7 @@ fn cache_identity_uses_effective_dates_instead_of_anchor_text() {
     let make = |hour| PreparedOperation {
         policy: OperationPolicy::E1D,
         plan: OperationPlan::plain(),
-        reference_time: Utc.with_ymd_and_hms(2026, 10, 19, hour, 0, 0).single(),
+        reference_time: timefmt::date_at_hms_unix((2026, 10, 19), hour, 0, 0).map(|secs| (secs, 0)),
         fallback: None,
         e2_lane: None,
         e2_fallback: None,

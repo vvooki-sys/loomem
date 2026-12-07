@@ -1,26 +1,23 @@
 //! Evaluation-only wall-clock override; production binaries never read its env.
-use chrono::{DateTime, Utc};
+use loomem_core::timefmt::{self, UnixInstant};
 use loomem_core::{Config, HybridSearchEngine};
 
 #[cfg(feature = "evaluation")]
-static FIXED_TIME: std::sync::OnceLock<DateTime<Utc>> = std::sync::OnceLock::new();
+static FIXED_TIME: std::sync::OnceLock<UnixInstant> = std::sync::OnceLock::new();
 
-pub(crate) fn now() -> DateTime<Utc> {
+pub(crate) fn now() -> UnixInstant {
     #[cfg(feature = "evaluation")]
     if let Some(time) = FIXED_TIME.get() {
         return *time;
     }
-    Utc::now()
+    timefmt::now()
 }
 
 pub fn engine(config: Config) -> anyhow::Result<HybridSearchEngine> {
     #[cfg(feature = "evaluation")]
     {
         if let Some(time) = FIXED_TIME.get() {
-            return Ok(HybridSearchEngine::with_fixed_time(
-                config,
-                time.timestamp(),
-            ));
+            return Ok(HybridSearchEngine::with_fixed_time(config, time.0));
         }
         if let Some(time) = configured_time(std::env::var("LOOMEM_EVALUATION_TIME_UNIX"))? {
             let _ = FIXED_TIME.set(time);
@@ -29,13 +26,10 @@ pub fn engine(config: Config) -> anyhow::Result<HybridSearchEngine> {
                 .copied()
                 .ok_or_else(|| anyhow::anyhow!("evaluation clock initialization failed"))?;
             tracing::info!(
-                evaluation_time_unix = time.timestamp(),
+                evaluation_time_unix = time.0,
                 "Fixed evaluation clock enabled"
             );
-            return Ok(HybridSearchEngine::with_fixed_time(
-                config,
-                time.timestamp(),
-            ));
+            return Ok(HybridSearchEngine::with_fixed_time(config, time.0));
         }
     }
     Ok(HybridSearchEngine::new(config))
@@ -44,14 +38,14 @@ pub fn engine(config: Config) -> anyhow::Result<HybridSearchEngine> {
 #[cfg(feature = "evaluation")]
 fn configured_time(
     value: Result<String, std::env::VarError>,
-) -> anyhow::Result<Option<DateTime<Utc>>> {
+) -> anyhow::Result<Option<UnixInstant>> {
     use anyhow::Context;
     match value {
         Ok(value) => {
             let seconds = value
                 .parse::<i64>()
                 .context("invalid LOOMEM_EVALUATION_TIME_UNIX integer")?;
-            Ok(Some(DateTime::from_timestamp(seconds, 0).context(
+            Ok(Some(timefmt::instant_from_unix(seconds, 0).context(
                 "LOOMEM_EVALUATION_TIME_UNIX outside supported date range",
             )?))
         }
@@ -67,10 +61,7 @@ mod tests {
     #[test]
     fn accepts_valid_fixed_time_and_absent_setting() {
         assert_eq!(
-            configured_time(Ok("1792432800".into()))
-                .unwrap()
-                .unwrap()
-                .timestamp(),
+            configured_time(Ok("1792432800".into())).unwrap().unwrap().0,
             1_792_432_800
         );
         assert_eq!(

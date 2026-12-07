@@ -4,5 +4,4 @@
 [advisories]
 ignore = [
     "RUSTSEC-2024-0436",  # paste unmaintained — transitive via tokenizers
-    "RUSTSEC-2026-0543",  # chrono unmaintained (2026-09-14) — direct dep of loomem-core/loomem-server; informational, no vulnerability, no patched release. Accepted 2026-11-22; migration to jiff/time is a separate engine change.
 ]

@@ -11,6 +11,7 @@
 //! when its *storage* date is in range — which is the whole point of choosing
 //! the record axis. For time-travel over when a fact was true/happened, use
 //! `valid_at` or a date in the query text.
+use loomem_core::timefmt::{self, Ymd};
 use loomem_core::{HybridSearchResult, SearchResult};
 
 use super::{QueryContext, SearchRequest};
@@ -174,25 +175,18 @@ pub(super) fn retain_final(
 }
 
 fn start_of_day(value: &str) -> Result<i64, AppError> {
-    parse_day(value)?
-        .and_hms_opt(0, 0, 0)
-        .map(|value| value.and_utc().timestamp())
-        .ok_or_else(invalid_stored_date)
+    timefmt::date_at_hms_unix(parse_day(value)?, 0, 0, 0).ok_or_else(invalid_stored_date)
 }
 
 fn end_of_day(value: &str) -> Result<i64, AppError> {
-    parse_day(value)?
-        .and_hms_opt(23, 59, 59)
-        .map(|value| value.and_utc().timestamp())
-        .ok_or_else(invalid_stored_date)
+    timefmt::date_at_hms_unix(parse_day(value)?, 23, 59, 59).ok_or_else(invalid_stored_date)
 }
 
 /// Strict `YYYY-MM-DD`: the round-trip check rejects out-of-calendar input that
 /// `parse_from_str` would otherwise clamp or accept loosely.
-fn parse_day(value: &str) -> Result<chrono::NaiveDate, AppError> {
-    let date =
-        chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| invalid_stored_date())?;
-    if date.to_string() != value {
+fn parse_day(value: &str) -> Result<Ymd, AppError> {
+    let date = timefmt::parse_ymd_dashed(value).ok_or_else(invalid_stored_date)?;
+    if timefmt::date_display(date).as_deref() != Some(value) {
         return Err(invalid_stored_date());
     }
     Ok(date)

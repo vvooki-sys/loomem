@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `loomem-core` no longer depends on `chrono`, which is unmaintained
-  (RUSTSEC-2026-0543); `loomem-server` still does. Time formatting, date
+  (RUSTSEC-2026-0543); neither does `loomem-server`. Time formatting, date
   parsing and calendar arithmetic live in `loomem_core::timefmt`, and every
   stored or exposed time string is byte-identical. The trade-off: the engine
   now owns a few hundred lines of calendar code instead of a dependency. It
@@ -48,6 +48,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `HybridSearchEngine::with_fixed_time` (feature `evaluation`) takes unix
   seconds, and `event_date::extract_event_date` and
   `date_resolver::resolve_date` use `timefmt::Ymd` dates.
+
+- `loomem-server` no longer depends on `chrono` either, so it has left the
+  workspace and `Cargo.lock` (with `iana-time-zone`,
+  `iana-time-zone-haiku`, `android_system_properties` and the
+  `windows-core` family it pulled in), and `.cargo/audit.toml` no longer
+  accepts RUSTSEC-2026-0543. No behaviour change: every time string the
+  server stores, returns, logs to audit files, puts in file names, sends to
+  a model or uses in a cache key is byte-identical, and every date it
+  parses is accepted or refused as before. Six golden tables recorded from
+  chrono 0.4.45 pin what the server used beyond the existing ones
+  (millisecond timestamps, the `Debug` and serde spelling of a UTC time,
+  day differences, more RFC 3339 inputs, and a client reference time
+  carried through the parse into every read of it, leap second included),
+  and request-level tests pin the search date filters, cache identities
+  and explicit bounds derived from such references. Inputs that used to
+  panic: a system clock before 1970 or past the calendar range made every
+  clock read panic. Now a write stamped with a clock before 1970 fails
+  instead of storing a wrong timestamp, and nothing is written:
+  `POST /v1/store` and `POST /v1/stats/feedback` answer 500, and MCP
+  `memory_store` answers with a tool error. The legacy reprocess job skips
+  such a source chunk before extraction (no model call), counts it as an
+  error and leaves the chunk as it was, so it can be retried. Feedback
+  rating events record the clock's true, negative milliseconds. Reads that
+  only feed a response (stream stats, ranking, decay, filter bounds) take
+  the negative seconds, wrapped or clamped to `0` where the code converted
+  to `u64`. Past the calendar range the snapshot-token checks refuse with an
+  error and an existing checkpoint counts as not fresh. Two public functions
+  take primitive values:
+  `handlers::date_filter::extract_date_filter_at` takes the reference time
+  as `timefmt::UnixInstant`, and
+  `handlers::backfill_encrypt::validate_snapshot_token` takes today as
+  `timefmt::Ymd`. The chrono 0.4.45 reference stays only in the standalone
+  generator `tools/timefmt-golden-gen`, outside the workspace.
 
 - A failed LLM chat call writes one WARN line, not two or more. The
   provider-level `LLM chat failed: …` line (transport error or non-2xx

@@ -12,7 +12,6 @@
 //!
 //! Pure: no I/O, no config. Surfaces gate it on `[search] evidence_fields`.
 
-use chrono::NaiveDate;
 use loomem_core::storage::{is_ingest_fact_shape, is_ingest_source, Chunk, ExtractionMeta};
 use serde::Serialize;
 
@@ -148,9 +147,9 @@ fn event_date_provenance(meta: Option<&ExtractionMeta>) -> &'static str {
 
 /// `value` when it is a calendar-valid `YYYY-MM-DD` in canonical spelling.
 fn iso_date(value: &str, field: &'static str) -> Option<String> {
-    let canonical = NaiveDate::parse_from_str(value, "%Y-%m-%d")
-        .ok()
-        .is_some_and(|parsed| parsed.format("%Y-%m-%d").to_string() == value);
+    let canonical = loomem_core::timefmt::parse_ymd_dashed(value)
+        .and_then(loomem_core::timefmt::date_ymd)
+        .is_some_and(|printed| printed == value);
     if !canonical {
         tracing::debug!(field, "evidence: dropping non-ISO date");
     }

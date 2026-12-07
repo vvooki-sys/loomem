@@ -197,6 +197,26 @@ pub fn today() -> String {
     instant_day(secs, nanos).unwrap_or_default()
 }
 
+/// Unix milliseconds now, as [`instant_millis`] (the value
+/// `Utc::now().timestamp_millis()` read). A clock outside the calendar
+/// range has no instant; it gets the same formula with saturating
+/// arithmetic.
+#[must_use]
+pub fn now_millis() -> i64 {
+    let (secs, nanos) = now();
+    instant_millis(secs, nanos).unwrap_or_else(|| {
+        secs.saturating_mul(1000)
+            .saturating_add(i64::from(nanos / 1_000_000))
+    })
+}
+
+/// Today's UTC date as `%Y%m%d`.
+#[must_use]
+pub fn today_compact() -> String {
+    let (secs, nanos) = now();
+    instant_day_compact(secs, nanos).unwrap_or_default()
+}
+
 /// The current instant as [`rfc3339_auto`].
 #[must_use]
 pub fn now_rfc3339() -> String {
@@ -228,6 +248,23 @@ pub fn instant_from_unix(secs: i64, nanos: u32) -> Option<(i64, u32)> {
 #[must_use]
 pub fn rfc3339_auto(secs: i64, nanos: u32) -> Option<String> {
     format_instant(secs, nanos, Fraction::Auto, Some(0))
+}
+
+/// RFC 3339 with a `Z` suffix and an automatic 0/3/6/9-digit fraction: the
+/// text the previous date type printed through `Debug` and serialised
+/// through serde.
+#[must_use]
+pub fn rfc3339_auto_z(secs: i64, nanos: u32) -> Option<String> {
+    format_instant(secs, nanos, Fraction::Auto, None)
+}
+
+/// Unix milliseconds of an instant. A leap second counts its fraction from
+/// the end of second `:59`, so `:60.5` reads 1500 ms after `:59`.
+#[must_use]
+pub fn instant_millis(secs: i64, nanos: u32) -> Option<i64> {
+    Instant::new(secs, nanos)?;
+    secs.checked_mul(1000)?
+        .checked_add(i64::from(nanos / 1_000_000))
 }
 
 /// RFC 3339 with whole seconds and a `Z` suffix.
@@ -306,6 +343,12 @@ pub fn date_is_valid(ymd: Ymd) -> bool {
 
 fn valid(ymd: Ymd) -> Option<Ymd> {
     civil::is_valid(ymd).then_some(ymd)
+}
+
+/// Signed number of days from `earlier` to `later`.
+#[must_use]
+pub fn date_days_between(later: Ymd, earlier: Ymd) -> Option<i64> {
+    Some(civil::days_from_ymd(valid(later)?) - civil::days_from_ymd(valid(earlier)?))
 }
 
 /// Calendar date as `%Y-%m-%d`.

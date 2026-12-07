@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
+use loomem_core::timefmt::{self, UnixInstant, Ymd};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -60,11 +60,22 @@ pub fn extract_date_filter(query: &str) -> (String, Option<DateFilter>) {
     let query_lower = query.to_lowercase();
     let now = crate::evaluation_clock::now();
     legacy_named_relative(&query_lower, now)
-        .or_else(|| legacy_absolute_date(&query_lower, now.year()))
+        .or_else(|| legacy_absolute_date(&query_lower, utc_date(now)?.0))
         .unwrap_or_else(|| (query.to_string(), None))
 }
 
-fn legacy_named_relative(query: &str, now: DateTime<Utc>) -> Option<(String, Option<DateFilter>)> {
+/// UTC calendar date of an instant (a leap second belongs to its `:59` day).
+fn utc_date(instant: UnixInstant) -> Option<Ymd> {
+    timefmt::instant_date(instant.0, instant.1)
+}
+
+/// The instant `days` whole days earlier, carrying the nanoseconds and the
+/// leap-second state of `instant` into the arithmetic.
+fn minus_days(instant: UnixInstant, days: i64) -> Option<UnixInstant> {
+    timefmt::instant_minus_days(instant.0, instant.1, days)
+}
+
+fn legacy_named_relative(query: &str, now: UnixInstant) -> Option<(String, Option<DateFilter>)> {
     if query.contains("dzisiaj") || query.contains("dziś") {
         return legacy_today(query, now);
     }
@@ -80,8 +91,8 @@ fn legacy_named_relative(query: &str, now: DateTime<Utc>) -> Option<(String, Opt
     None
 }
 
-fn legacy_today(query: &str, now: DateTime<Utc>) -> Option<(String, Option<DateFilter>)> {
-    let (start, end) = day_bounds(now.date_naive())?;
+fn legacy_today(query: &str, now: UnixInstant) -> Option<(String, Option<DateFilter>)> {
+    let (start, end) = day_bounds(utc_date(now)?)?;
     let cleaned = query
         .replace("dzisiaj", "")
         .replace("dziś", "")
@@ -90,20 +101,20 @@ fn legacy_today(query: &str, now: DateTime<Utc>) -> Option<(String, Option<DateF
     Some((cleaned, Some(DateFilter::Range(start, end))))
 }
 
-fn legacy_yesterday(query: &str, now: DateTime<Utc>) -> Option<(String, Option<DateFilter>)> {
-    let target = now.checked_sub_signed(Duration::days(1))?;
-    let (start, end) = day_bounds(target.date_naive())?;
+fn legacy_yesterday(query: &str, now: UnixInstant) -> Option<(String, Option<DateFilter>)> {
+    let target = minus_days(now, 1)?;
+    let (start, end) = day_bounds(utc_date(target)?)?;
     let cleaned = query.replace("wczoraj", "").trim().to_string();
     Some((cleaned, Some(DateFilter::Range(start, end))))
 }
 
 fn legacy_range(
     query: &str,
-    now: DateTime<Utc>,
+    now: UnixInstant,
     days: i64,
     kind: &str,
 ) -> Option<(String, Option<DateFilter>)> {
-    let start = now.checked_sub_signed(Duration::days(days))?.timestamp();
+    let start = minus_days(now, days)?.0;
     let cleaned = if kind == "week" {
         query
             .replace("ostatni tydzień", "")
@@ -115,7 +126,7 @@ fn legacy_range(
     };
     Some((
         cleaned.trim().to_string(),
-        Some(DateFilter::Range(start, now.timestamp())),
+        Some(DateFilter::Range(start, now.0)),
     ))
 }
 
@@ -128,7 +139,7 @@ fn legacy_absolute_date(query: &str, default_year: i32) -> Option<(String, Optio
 /// Pure anchored equivalent used by deterministic replay requests.
 pub fn extract_date_filter_at(
     query: &str,
-    reference_time: DateTime<Utc>,
+    reference_time: UnixInstant,
 ) -> (String, Option<DateFilter>) {
     let query_lower = query.to_lowercase();
     if anchored_marker_count(&query_lower) != 1 {
@@ -138,7 +149,7 @@ pub fn extract_date_filter_at(
         return result;
     }
     named_relative(&query_lower, reference_time)
-        .or_else(|| absolute_date(&query_lower, reference_time.year()))
+        .or_else(|| absolute_date(&query_lower, utc_date(reference_time)?.0))
         .unwrap_or_else(|| (query.to_string(), None))
 }
 
@@ -161,7 +172,7 @@ fn anchored_marker_count(query: &str) -> usize {
     .sum()
 }
 
-fn named_relative(query: &str, reference: DateTime<Utc>) -> Option<(String, Option<DateFilter>)> {
+fn named_relative(query: &str, reference: UnixInstant) -> Option<(String, Option<DateFilter>)> {
     if let Some(result) = matched_day(query, reference, &RE_TODAY, 0) {
         return Some(result);
     }
@@ -174,31 +185,29 @@ fn named_relative(query: &str, reference: DateTime<Utc>) -> Option<(String, Opti
 
 fn matched_day(
     query: &str,
-    reference: DateTime<Utc>,
+    reference: UnixInstant,
     pattern: &Option<Regex>,
     days_ago: i64,
 ) -> Option<(String, Option<DateFilter>)> {
     let pattern = pattern.as_ref()?;
     pattern.find(query)?;
-    let target = reference.checked_sub_signed(Duration::days(days_ago))?;
-    let (start, end) = day_bounds(target.date_naive())?;
+    let target = minus_days(reference, days_ago)?;
+    let (start, end) = day_bounds(utc_date(target)?)?;
     Some((clean(pattern, query), Some(DateFilter::Range(start, end))))
 }
 
 fn matched_range(
     query: &str,
-    reference: DateTime<Utc>,
+    reference: UnixInstant,
     pattern: &Option<Regex>,
     days: i64,
 ) -> Option<(String, Option<DateFilter>)> {
     let pattern = pattern.as_ref()?;
     pattern.find(query)?;
-    let start = reference
-        .checked_sub_signed(Duration::days(days))?
-        .timestamp();
+    let start = minus_days(reference, days)?.0;
     Some((
         clean(pattern, query),
-        Some(DateFilter::Range(start, reference.timestamp())),
+        Some(DateFilter::Range(start, reference.0)),
     ))
 }
 
@@ -216,13 +225,8 @@ fn parse_numeric_date(
 ) -> Option<(String, Option<DateFilter>)> {
     let pattern = pattern.as_ref()?;
     let capture = pattern.captures(query)?;
-    let (year, month, day) = numeric_parts(&capture, year_first)?;
-    matched_date(
-        query,
-        pattern,
-        NaiveDate::from_ymd_opt(year, month, day)?,
-        all_matches,
-    )
+    let date = numeric_parts(&capture, year_first)?;
+    matched_date(query, pattern, valid_date(date)?, all_matches)
 }
 
 fn numeric_parts(capture: &regex::Captures<'_>, year_first: bool) -> Option<(i32, u32, u32)> {
@@ -265,18 +269,17 @@ fn parse_polish_with(
         .get(3)
         .and_then(|value| value.as_str().parse().ok())
         .unwrap_or(default_year);
-    matched_date(
-        query,
-        pattern,
-        NaiveDate::from_ymd_opt(year, month, day)?,
-        all_matches,
-    )
+    matched_date(query, pattern, valid_date((year, month, day))?, all_matches)
+}
+
+fn valid_date(date: Ymd) -> Option<Ymd> {
+    timefmt::date_is_valid(date).then_some(date)
 }
 
 fn matched_date(
     query: &str,
     pattern: &Regex,
-    date: NaiveDate,
+    date: Ymd,
     all_matches: bool,
 ) -> Option<(String, Option<DateFilter>)> {
     let (start, end) = day_bounds(date)?;
@@ -288,9 +291,9 @@ fn matched_date(
     Some((cleaned, Some(DateFilter::Range(start, end))))
 }
 
-fn day_bounds(date: NaiveDate) -> Option<(i64, i64)> {
-    let start = date.and_hms_opt(0, 0, 0)?.and_utc().timestamp();
-    let end = date.and_hms_opt(23, 59, 59)?.and_utc().timestamp();
+fn day_bounds(date: Ymd) -> Option<(i64, i64)> {
+    let start = timefmt::date_at_hms_unix(date, 0, 0, 0)?;
+    let end = timefmt::date_at_hms_unix(date, 23, 59, 59)?;
     Some((start, end))
 }
 
@@ -298,7 +301,7 @@ fn clean(pattern: &Regex, query: &str) -> String {
     pattern.replace_all(query, "").trim().to_string()
 }
 
-fn relative_numeric(query: &str, reference: DateTime<Utc>) -> Option<(String, Option<DateFilter>)> {
+fn relative_numeric(query: &str, reference: UnixInstant) -> Option<(String, Option<DateFilter>)> {
     if let Some(pattern) = RE_PAST.as_ref() {
         if let Some(captures) = pattern.captures(query) {
             return relative_range(query, reference, &captures, pattern);
@@ -317,32 +320,27 @@ fn relative_numeric(query: &str, reference: DateTime<Utc>) -> Option<(String, Op
 
 fn relative_day(
     query: &str,
-    reference: DateTime<Utc>,
+    reference: UnixInstant,
     captures: &regex::Captures<'_>,
     pattern: &Regex,
 ) -> Option<(String, Option<DateFilter>)> {
     let days = relative_days(captures)?;
-    let target = reference.checked_sub_signed(Duration::days(days))?;
-    let (start, end) = day_bounds(target.date_naive())?;
+    let target = minus_days(reference, days)?;
+    let (start, end) = day_bounds(utc_date(target)?)?;
     let cleaned = clean(pattern, query);
     Some((cleaned, Some(DateFilter::Range(start, end))))
 }
 
 fn relative_range(
     query: &str,
-    reference: DateTime<Utc>,
+    reference: UnixInstant,
     captures: &regex::Captures<'_>,
     pattern: &Regex,
 ) -> Option<(String, Option<DateFilter>)> {
     let days = relative_days(captures)?;
-    let start = reference
-        .checked_sub_signed(Duration::days(days))?
-        .timestamp();
+    let start = minus_days(reference, days)?.0;
     let cleaned = clean(pattern, query);
-    Some((
-        cleaned,
-        Some(DateFilter::Range(start, reference.timestamp())),
-    ))
+    Some((cleaned, Some(DateFilter::Range(start, reference.0))))
 }
 
 fn relative_days(captures: &regex::Captures<'_>) -> Option<i64> {
@@ -379,11 +377,7 @@ mod tests {
         assert!(filter.is_some());
         if let Some(DateFilter::Range(start, end)) = filter {
             assert_eq!(end - start, 86399);
-            use chrono::DateTime;
-            let date = DateTime::from_timestamp(start, 0).expect("start is a valid unix timestamp");
-            assert_eq!(date.day(), 23);
-            assert_eq!(date.month(), 2);
-            assert_eq!(date.year(), 2026);
+            assert_eq!(timefmt::instant_date(start, 0), Some((2026, 2, 23)));
         }
     }
 
@@ -423,17 +417,15 @@ mod tests {
         assert!(filter.is_some());
         if let Some(DateFilter::Range(start, end)) = filter {
             assert_eq!(end - start, 86399);
-            use chrono::DateTime;
-            let date = DateTime::from_timestamp(start, 0).expect("start is a valid unix timestamp");
-            assert_eq!(date.day(), 23);
-            assert_eq!(date.month(), 2);
-            assert_eq!(date.year(), 2026);
+            assert_eq!(timefmt::instant_date(start, 0), Some((2026, 2, 23)));
         }
     }
 
-    fn anchor() -> DateTime<Utc> {
-        use chrono::TimeZone;
-        Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap()
+    fn anchor() -> UnixInstant {
+        (
+            timefmt::date_at_hms_unix((2026, 10, 19), 12, 0, 0).unwrap(),
+            0,
+        )
     }
 
     #[test]
@@ -524,11 +516,13 @@ mod tests {
 
     #[test]
     fn leap_day_and_year_boundary_are_exact() {
-        use chrono::TimeZone;
         let leap = extract_date_filter_at("event 2024-02-29", anchor());
         let year = extract_date_filter_at(
             "event yesterday",
-            Utc.with_ymd_and_hms(2026, 1, 1, 0, 30, 0).unwrap(),
+            (
+                timefmt::date_at_hms_unix((2026, 1, 1), 0, 30, 0).unwrap(),
+                0,
+            ),
         );
         assert_eq!(
             leap.1,
