@@ -2,7 +2,7 @@ use super::*;
 use crate::server::policy::{
     enforce_network_auth_policy, is_loopback_host, select_encryption_provider, EXPECT_ENABLED_ENV,
 };
-use crate::server::routes::{build_routes, RouteParams};
+use crate::server::routes::{build_routes, RouteAuth, RouteParams};
 use crate::server::state::build_dream_auto;
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Method, Request, StatusCode};
@@ -21,8 +21,10 @@ fn minimal_route_params() -> RouteParams {
     let auth_config = auth::AuthConfig { admin_token: None };
     let oauth_state = Arc::new(oauth::OAuthState::new("http://localhost".to_string()));
     RouteParams {
-        auth_config,
-        oauth_state,
+        auth: RouteAuth::BearerToken {
+            auth_config,
+            oauth_state,
+        },
         rate_limiter: Arc::new(rate_limiter::RateLimiter::new(Default::default())),
     }
 }
@@ -199,8 +201,10 @@ pub(crate) fn make_test_app_cfg(config: loomem_core::Config) -> (axum::Router, A
     };
     let oauth_state = Arc::new(oauth::OAuthState::new("http://localhost".to_string()));
     let params = RouteParams {
-        auth_config,
-        oauth_state,
+        auth: RouteAuth::BearerToken {
+            auth_config,
+            oauth_state,
+        },
         rate_limiter: Arc::new(rate_limiter::RateLimiter::new(Default::default())),
     };
 
@@ -420,6 +424,10 @@ mod auth_layer_order;
 // caller, and the admin statuses of the routes that check it.
 #[path = "route_authority_tests.rs"]
 mod route_authority;
+
+// The External auth mode of `server::api_router`.
+#[path = "external_auth_tests.rs"]
+mod external_auth;
 
 // ── Bench HTTP handler tests (cycle/128) ─────────────────────────
 

@@ -131,6 +131,69 @@ pub async fn auth_middleware(mut request: Request, next: Next) -> Result<Respons
     }
 }
 
+/// Auth middleware of the External mode (`server::AuthMode::External`).
+///
+/// The host application authenticates the request before it reaches the
+/// router and attaches an [`AuthContext`] to its extensions. This layer
+/// never reads the `Authorization` header and never creates a context of
+/// its own. A request without a context is refused with 401 and logged only
+/// at DEBUG (the host logs its own authentication failures). An attached
+/// context that is malformed (see [`context_is_well_formed`]) is a bug in
+/// the host, not an unauthenticated caller: it is refused with 500 and
+/// logged at ERROR.
+pub(crate) async fn require_auth_context_middleware(
+    request: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    let Some(ctx) = request.extensions().get::<AuthContext>() else {
+        tracing::debug!(
+            method = %request.method(),
+            path = request.uri().path(),
+            "refused request without an attached auth context"
+        );
+        return Err(StatusCode::UNAUTHORIZED);
+    };
+    if let Err(check) = context_is_well_formed(ctx) {
+        tracing::error!(
+            target: "audit",
+            check,
+            "host attached a malformed auth context; request refused"
+        );
+        return Err(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    Ok(next.run(request).await)
+}
+
+/// Check an [`AuthContext`] that came from outside the server: every stream
+/// id passes [`is_valid_stream_id`] (ids become storage key components), a
+/// `user_id`, when set, passes the same key-component rule (it keys the
+/// audit log written on purge, `audit:{user_id}:…`), and `memberships`
+/// contains `stream_id` (the documented invariant). On failure returns the
+/// name of the failed check.
+pub(crate) fn context_is_well_formed(ctx: &AuthContext) -> Result<(), &'static str> {
+    if !is_valid_stream_id(&ctx.stream_id) {
+        return Err("stream_id");
+    }
+    if ctx
+        .user_id
+        .as_deref()
+        .is_some_and(|u| !is_valid_stream_id(u))
+    {
+        return Err("user_id");
+    }
+    if !ctx
+        .memberships
+        .iter()
+        .all(|m| is_valid_stream_id(&m.stream_id))
+    {
+        return Err("membership_stream_id");
+    }
+    if !ctx.memberships.iter().any(|m| m.stream_id == ctx.stream_id) {
+        return Err("memberships_missing_stream_id");
+    }
+    Ok(())
+}
+
 /// Stream ids become RocksDB key components (e.g. `access:{stream}:…`) matched
 /// by byte prefix, so a value containing the `:` separator, whitespace, or
 /// control characters could collide across namespaces or escape a prefix
@@ -276,6 +339,106 @@ mod tests {
         let app = app(AuthConfig { admin_token: None });
         let resp = app.oneshot(req("/probe", None)).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    fn external_app() -> Router {
+        Router::new()
+            .route("/probe", get(echo_ctx))
+            .route_layer(axum::middleware::from_fn(require_auth_context_middleware))
+    }
+
+    #[tokio::test]
+    async fn external_layer_refuses_request_without_context() {
+        let resp = external_app().oneshot(req("/probe", None)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn external_layer_ignores_authorization_header() {
+        let resp = external_app()
+            .oneshot(req("/probe", Some("any-token")))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn external_layer_passes_attached_context_through_unchanged() {
+        let mut request = req("/probe", None);
+        request.extensions_mut().insert(AuthContext::single_stream(
+            "host_stream",
+            UserRole::Admin,
+            KeyScope::Shared,
+            None,
+            true,
+        ));
+        let resp = external_app().oneshot(request).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        assert_eq!(&body[..], b"stream=host_stream admin=true role=Admin");
+    }
+
+    fn host_ctx(stream: &str) -> AuthContext {
+        AuthContext::single_stream(stream, UserRole::Admin, KeyScope::Shared, None, true)
+    }
+
+    #[tokio::test]
+    async fn external_layer_refuses_malformed_context_with_500() {
+        let mut request = req("/probe", None);
+        request.extensions_mut().insert(host_ctx("access:evil"));
+        let resp = external_app().oneshot(request).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn well_formed_context_passes() {
+        assert_eq!(context_is_well_formed(&host_ctx("host_stream")), Ok(()));
+    }
+
+    #[test]
+    fn context_with_malformed_stream_id_is_refused() {
+        // Built by hand: `single_stream` would copy the id into memberships.
+        let mut ctx = host_ctx("host_stream");
+        ctx.stream_id = "access:evil".into();
+        assert_eq!(context_is_well_formed(&ctx), Err("stream_id"));
+        assert_eq!(context_is_well_formed(&host_ctx("")), Err("stream_id"));
+    }
+
+    #[test]
+    fn context_with_malformed_user_id_is_refused() {
+        let mut ctx = host_ctx("host_stream");
+        for bad in ["", "a:b", "has space", &"u".repeat(129)] {
+            ctx.user_id = Some(bad.to_string());
+            assert_eq!(context_is_well_formed(&ctx), Err("user_id"), "{bad:?}");
+        }
+        ctx.user_id = Some("host-caller.1@example.com".into());
+        assert_eq!(context_is_well_formed(&ctx), Ok(()));
+    }
+
+    #[test]
+    fn context_with_malformed_membership_is_refused() {
+        let mut ctx = host_ctx("host_stream");
+        ctx.memberships.push(StreamMembership {
+            stream_id: "bad id".into(),
+            role: UserRole::Admin,
+            source: KeyScope::Shared,
+        });
+        assert_eq!(context_is_well_formed(&ctx), Err("membership_stream_id"));
+    }
+
+    #[test]
+    fn context_whose_memberships_miss_stream_id_is_refused() {
+        let mut ctx = host_ctx("host_stream");
+        ctx.memberships[0].stream_id = "other_stream".into();
+        assert_eq!(
+            context_is_well_formed(&ctx),
+            Err("memberships_missing_stream_id")
+        );
+        ctx.memberships.clear();
+        assert_eq!(
+            context_is_well_formed(&ctx),
+            Err("memberships_missing_stream_id")
+        );
     }
 
     #[test]

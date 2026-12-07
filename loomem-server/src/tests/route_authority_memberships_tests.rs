@@ -61,21 +61,21 @@ fn admin_role_reader_membership() -> AuthContext {
     }
 }
 
-enum Op {
+pub(in crate::tests) enum Op {
     Rest(&'static str, &'static str, Value),
     Mcp(&'static str, Value),
 }
 
 /// Expected answer: an exact REST status, or an MCP outcome.
 #[derive(Clone, Copy, Debug)]
-enum Want {
+pub(in crate::tests) enum Want {
     Rest(u16),
     Mcp(T),
 }
 
 /// What an allowed call must have done to the store.
 #[derive(Clone, Copy, Debug)]
-enum Effect {
+pub(in crate::tests) enum Effect {
     /// A chunk with this content now exists in this stream.
     Stored(&'static str, &'static str),
     /// This chunk is gone or marked deleted.
@@ -84,12 +84,12 @@ enum Effect {
     Unchanged,
 }
 
-struct MixCase {
-    label: &'static str,
-    caller: fn() -> AuthContext,
-    op: Op,
-    want: Want,
-    effect: Effect,
+pub(in crate::tests) struct MixCase {
+    pub(in crate::tests) label: &'static str,
+    pub(in crate::tests) caller: fn() -> AuthContext,
+    pub(in crate::tests) op: Op,
+    pub(in crate::tests) want: Want,
+    pub(in crate::tests) effect: Effect,
 }
 
 fn mix(
@@ -125,7 +125,7 @@ fn delete_op(id: &'static str, stream: Option<&'static str>) -> Op {
 }
 
 // §complexity carve-out: declarative table, CC=1
-fn mix_cases() -> Vec<MixCase> {
+pub(in crate::tests) fn mix_cases() -> Vec<MixCase> {
     use Effect::{Deleted, Stored, Unchanged};
     let (a, b, c) = (
         shared_reader_private_writer as fn() -> AuthContext,
@@ -226,7 +226,7 @@ fn mix_cases() -> Vec<MixCase> {
 }
 
 /// The parent fixture for `auth`, plus the chunks the mixed cases target.
-async fn mix_app(auth: AuthContext) -> (axum::Router, Arc<AppState>) {
+pub(in crate::tests) async fn mix_app(auth: AuthContext) -> (axum::Router, Arc<AppState>) {
     let (app, _, state) = app_for(auth).await;
     for (id, stream) in [
         ("mm-second", SECOND),
@@ -242,7 +242,7 @@ async fn mix_app(auth: AuthContext) -> (axum::Router, Arc<AppState>) {
     (app, state)
 }
 
-async fn mcp_session(app: &axum::Router) -> String {
+pub(in crate::tests) async fn mcp_session(app: &axum::Router) -> String {
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2025-06-18", "capabilities": {},
                    "clientInfo": {"name": "memberships-test", "version": "0"}}});
@@ -250,7 +250,12 @@ async fn mcp_session(app: &axum::Router) -> String {
 }
 
 /// Runs one case; `Err` says how the answer differs from `want`.
-async fn run_mix(app: &axum::Router, sid: &str, op: &Op, want: Want) -> Result<(), String> {
+pub(in crate::tests) async fn run_mix(
+    app: &axum::Router,
+    sid: &str,
+    op: &Op,
+    want: Want,
+) -> Result<(), String> {
     match (op, want) {
         (Op::Rest(route, uri, body), Want::Rest(code)) => {
             let (status, text) = send(app.clone(), request(route, uri, Some(body), None)).await;
@@ -274,7 +279,11 @@ async fn run_mix(app: &axum::Router, sid: &str, op: &Op, want: Want) -> Result<(
 
 /// Whether the store shows `effect`; `before` is the default column family
 /// before the call.
-fn effect_holds(state: &AppState, effect: Effect, before: &[(Vec<u8>, Vec<u8>)]) -> bool {
+pub(in crate::tests) fn effect_holds(
+    state: &AppState,
+    effect: Effect,
+    before: &[(Vec<u8>, Vec<u8>)],
+) -> bool {
     match effect {
         Effect::Unchanged => before == stored_rows(state).as_slice(),
         Effect::Deleted(id) => state

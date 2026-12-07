@@ -9,6 +9,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `loomem-server` can be embedded in an application (the host) that
+  authenticates requests itself. The `server` module exposes `build_state`,
+  `BuiltState`, `api_router` (every API and MCP route with its layers and
+  request tracing, without the dashboard fallback), `serve` and `AuthMode`.
+  In `AuthMode::External` the router assigns no identity of its own: it
+  resolves no token, mounts no OAuth routes and does not read the
+  `Authorization` header; a protected route, MCP included, answers 401
+  unless the host attached an `AuthContext` to the request; an attached
+  context that is malformed (an invalid stream or `user_id` key component,
+  or memberships that do not include its own stream) is refused with 500.
+  Well formed means stream ids and `user_id` in the key alphabet (letters,
+  digits, `_ - . @`, 1 to 128 bytes) and memberships that include the
+  context's own stream. Any well-formed context is accepted: its stream,
+  memberships, role and admin flag are the host's decision, and every
+  protected route checks the caller's authority against them (see the
+  route authority and shared-scope role entries under Security, including
+  what they leave as it is: instance-wide diagnostic counters,
+  `DELETE /mcp` by session id, the error answer of MCP `memory_history` and
+  `memory_delete` for an unreadable chunk, and the behaviours the
+  shared-scope role entry lists). Three limits the host must know. REST
+  decides by the context's global role and primary stream while MCP
+  decides by the membership role when a call names a `stream`, so a
+  context whose global role and membership role on its own stream differ
+  is decided differently by the two, and the host should attach contexts
+  where they agree. An ordinary profile read (`memory_profile`, `POST /v1/context-pack`) regenerates a
+  missing, expired or stale cached profile with a model call for any
+  caller who can read, so a host that wants to bound that cost has to
+  bound it itself. Over MCP an admin context is bound to its memberships
+  like any caller (stream resolution does not consult the admin flag), so
+  a host that needs an admin to act on another stream over MCP must attach
+  a context holding a membership on it; REST admin routes are not limited
+  this way. Until now the only way to run that way was
+  `LOOMEM_ALLOW_UNAUTH=1`, which
+  makes every request that reaches the server an admin. The stock binary
+  and the default `AuthMode::BearerToken` are unchanged. Loomem creates and
+  manages no accounts: the role on an attached context is the host's, and
+  the router accepts a ready `AuthContext` or refuses.
+
 - Hosted shared engine: `status` reports the scope's at-rest encryption state
   (`encryption`, the non-secret snapshot of `GET /v1/encryption/status`) and
   `undecodable_chunks`; the scoped jobs `encrypt_backfill` and

@@ -14,10 +14,12 @@ use loomem_core::config::RateLimitConfig;
 fn app_with_one_search_per_minute() -> axum::Router {
     let (_, state) = make_test_app();
     let params = RouteParams {
-        auth_config: auth::AuthConfig {
-            admin_token: Some("admin-token".to_string()),
+        auth: RouteAuth::BearerToken {
+            auth_config: auth::AuthConfig {
+                admin_token: Some("admin-token".to_string()),
+            },
+            oauth_state: Arc::new(oauth::OAuthState::new("http://localhost".to_string())),
         },
-        oauth_state: Arc::new(oauth::OAuthState::new("http://localhost".to_string())),
         rate_limiter: Arc::new(rate_limiter::RateLimiter::new(RateLimitConfig {
             enabled: true,
             search_rpm: 1,

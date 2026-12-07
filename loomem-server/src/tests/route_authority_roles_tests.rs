@@ -25,12 +25,12 @@
 use super::*;
 
 /// Number of callers, i.e. columns of the tables below.
-const N: usize = 7;
+pub(in crate::tests) const N: usize = 7;
 
 /// The callers, in the column order of the tables below. The two
 /// private-scope callers added last must get the same answers as the
 /// private-scope Writer: a private-scope key is not limited by role.
-const CALLERS: [&str; N] = [
+pub(in crate::tests) const CALLERS: [&str; N] = [
     "private Writer",
     "shared Reader",
     "shared Writer",
@@ -40,7 +40,7 @@ const CALLERS: [&str; N] = [
     "private Admin-role (no admin flag)",
 ];
 
-fn caller(i: usize) -> AuthContext {
+pub(in crate::tests) fn caller(i: usize) -> AuthContext {
     match i {
         0 => ctx(OWN, UserRole::Writer, KeyScope::Private, &[]),
         1 => ctx(OWN, UserRole::Reader, KeyScope::Shared, &[]),
@@ -60,7 +60,7 @@ fn caller(i: usize) -> AuthContext {
 
 /// Expected answer of one route for one caller.
 #[derive(Clone, Copy, Debug)]
-enum R {
+pub(in crate::tests) enum R {
     /// Served with this status.
     Ok(u16),
     /// Refused with this status (and this message, when not empty); no
@@ -74,11 +74,11 @@ const WRITE: &str = "Read-only access";
 const DELETE: &str = "requires Admin";
 const ADMIN: &str = "";
 
-struct RoleCase {
+pub(in crate::tests) struct RoleCase {
     route: &'static str,
     uri: String,
     body: Option<Value>,
-    expect: [R; N],
+    pub(in crate::tests) expect: [R; N],
 }
 
 fn rc(route: &'static str, uri: &str, body: Option<Value>, expect: [R; N]) -> RoleCase {
@@ -103,7 +103,7 @@ const JOB: R = R::Skip("process-wide background job; admin status pinned elsewhe
 /// One entry per line of `snapshots/default_routes.txt`, in the order they
 /// are sent: the destructive ones last, each on its own chunk.
 // §complexity carve-out: declarative table, CC=1
-fn role_cases() -> Vec<RoleCase> {
+pub(in crate::tests) fn role_cases() -> Vec<RoleCase> {
     use R::{No, Ok};
     let all = |s| [Ok(s); N];
     // A shared-scope Reader may not write.
@@ -563,7 +563,7 @@ fn role_cases() -> Vec<RoleCase> {
 
 /// Every row of the default column family (not only chunk rows), to show a
 /// refused request changed nothing.
-fn stored_rows(state: &AppState) -> Vec<(Vec<u8>, Vec<u8>)> {
+pub(in crate::tests) fn stored_rows(state: &AppState) -> Vec<(Vec<u8>, Vec<u8>)> {
     state
         .store
         .prefix_scan(b"")
@@ -573,7 +573,7 @@ fn stored_rows(state: &AppState) -> Vec<(Vec<u8>, Vec<u8>)> {
 
 /// The fixture of [`app_for`] for caller `i`, plus one own chunk per
 /// destructive route.
-async fn roles_app(i: usize) -> (axum::Router, Arc<AppState>) {
+pub(in crate::tests) async fn roles_app(i: usize) -> (axum::Router, Arc<AppState>) {
     let (app, _, state) = app_for(caller(i)).await;
     for id in ["role-del", "role-apidel", "role-purge"] {
         state
@@ -584,7 +584,7 @@ async fn roles_app(i: usize) -> (axum::Router, Arc<AppState>) {
     (app, state)
 }
 
-async fn check_role_case(
+pub(in crate::tests) async fn check_role_case(
     app: &axum::Router,
     state: &AppState,
     c: &RoleCase,
@@ -645,7 +645,7 @@ async fn shared_scope_roles_on_every_route() {
 
 /// Expected outcome of one MCP tool call.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum T {
+pub(in crate::tests) enum T {
     /// A JSON-RPC result that is not an error (and not a rejected rating).
     Allowed,
     /// Past the role gate, the tool does not do its work for a reason
@@ -663,7 +663,7 @@ pub(super) enum T {
 const GATE_TEXTS: [&str; 2] = ["Read-only access", "Admin-only on shared scope"];
 
 /// Whether a `tools/call` response matches `want`; `Err` says why not.
-pub(super) fn check_tool(body: &Value, want: T) -> Result<(), String> {
+pub(in crate::tests) fn check_tool(body: &Value, want: T) -> Result<(), String> {
     if body.get("error").is_some() {
         return Err(format!("JSON-RPC error {body}"));
     }
@@ -686,7 +686,7 @@ pub(super) fn check_tool(body: &Value, want: T) -> Result<(), String> {
     }
 }
 
-pub(super) async fn mcp_post(
+pub(in crate::tests) async fn mcp_post(
     app: &axum::Router,
     body: Value,
     session: Option<&str>,
@@ -714,9 +714,9 @@ pub(super) async fn mcp_post(
 
 // Every MCP tool for every caller.
 #[path = "route_authority_roles_mcp_tests.rs"]
-mod tools;
+pub(in crate::tests) mod tools;
 
 // Callers with memberships of mixed scope or role, and `memory_profile`
 // with `refresh`.
 #[path = "route_authority_memberships_tests.rs"]
-mod memberships;
+pub(in crate::tests) mod memberships;
