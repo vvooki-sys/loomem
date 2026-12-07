@@ -83,7 +83,7 @@ impl ManifestCompleter for HttpManifestCompleter {
                 .authorize(client.post(url))
                 .header("Content-Type", "application/json")
                 .json(&request_body)
-                .timeout(Duration::from_secs(timeout));
+                .timeout(provider.background_timeout(Duration::from_secs(timeout)));
             let response = provider
                 .send_chat(request, "manifest", &model)
                 .await

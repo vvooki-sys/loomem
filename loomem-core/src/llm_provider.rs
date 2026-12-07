@@ -16,6 +16,7 @@ mod reply;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Duration;
 
 pub use capabilities::{completion_limit_of, ChatCapabilities, CompletionLimit, REASONING_EFFORTS};
 pub use reply::{ensure_choice_not_truncated, ensure_not_truncated, TruncatedCompletion};
@@ -37,7 +38,7 @@ pub struct LlmProviderConfig {
     pub api_key_env: Option<String>,
     /// Request options for this provider's models (`omit_temperature`,
     /// `max_completion_tokens`, `completion_tokens_floor`,
-    /// `reasoning_effort`); all off by default.
+    /// `reasoning_effort`, `timeout_floor_secs`); all off by default.
     #[serde(flatten)]
     pub chat: ChatCapabilities,
 }
@@ -66,6 +67,17 @@ impl ResolvedProvider {
     /// options, so call sites can wrap every body unconditionally.
     pub fn chat_body(&self, body: serde_json::Value) -> serde_json::Value {
         self.chat.apply(body)
+    }
+
+    /// Per-request timeout of a background call site: `base`, raised to the
+    /// entry's `timeout_floor_secs`. Background sites are those whose caller
+    /// can wait (extraction, NER, compression, profile, dream, memory
+    /// generator, reflect, manifest). Request-path sites with a fallback
+    /// (contradiction, multi-query, rerank, semantic context, content type,
+    /// the event date of `memory_store`) keep their own short budget and do
+    /// not call this.
+    pub fn background_timeout(&self, base: Duration) -> Duration {
+        base.max(Duration::from_secs(self.chat.timeout_floor_secs))
     }
 
     /// POST to the chat-completions endpoint. `Authorization` is set only when
@@ -297,7 +309,14 @@ pub fn describe(
         None if inline => (OPENAI_BASE_URL.to_string(), "config:api_key".to_string()),
         None => (OPENAI_BASE_URL.to_string(), presence(legacy_key_env)),
     };
-    format!("provider={active}, base_url={base_url}, auth={auth}")
+    let floor = providers
+        .get(active)
+        .map_or(0, |p| p.chat.timeout_floor_secs);
+    let floor = match floor {
+        0 => String::new(),
+        secs => format!(", timeout_floor={secs}s"),
+    };
+    format!("provider={active}, base_url={base_url}, auth={auth}{floor}")
 }
 
 #[cfg(test)]
@@ -654,6 +673,18 @@ mod tests {
     }
 
     #[test]
+    fn describe_shows_the_timeout_floor_only_when_set() {
+        let mut p = providers(&[("ollama", "http://localhost:11434/v1", None)]);
+        if let Some(entry) = p.get_mut("ollama") {
+            entry.chat.timeout_floor_secs = 300;
+        }
+        assert_eq!(
+            describe("ollama", &p, None, "OPENAI_API_KEY", env(&[])),
+            "provider=ollama, base_url=http://localhost:11434/v1, auth=none, timeout_floor=300s"
+        );
+    }
+
+    #[test]
     fn describe_shows_key_source_but_never_the_key() {
         let p = providers(&[
             ("ollama", "http://localhost:11434/v1/", None),
@@ -730,6 +761,21 @@ mod tests {
         .unwrap();
         assert_eq!(parsed["ollama"].api_key_env, None);
         assert_eq!(parsed["router"].api_key_env.as_deref(), Some("ROUTER_KEY"));
+    }
+
+    #[test]
+    fn background_timeout_raises_only_to_the_floor() {
+        let mut provider = provider_at("http://localhost:11434/v1", None);
+        let base = Duration::from_secs(30);
+        // Floor 0 (default): every timeout stays as the call site sets it.
+        assert_eq!(provider.background_timeout(base), base);
+        provider.chat.timeout_floor_secs = 300;
+        assert_eq!(provider.background_timeout(base), Duration::from_secs(300));
+        // A call site budget above the floor is kept.
+        assert_eq!(
+            provider.background_timeout(Duration::from_secs(600)),
+            Duration::from_secs(600)
+        );
     }
 
     fn provider_at(base_url: &str, api_key: Option<&str>) -> ResolvedProvider {

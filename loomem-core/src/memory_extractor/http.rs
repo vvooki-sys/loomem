@@ -30,7 +30,7 @@ impl ExtractionChat for HttpExtractionChat<'_> {
         async move {
             let provider_url = provider.chat_completions_url();
             let endpoint = endpoint(&provider_url)?;
-            let timeout = request_timeout(&endpoint)?;
+            let timeout = provider.background_timeout(request_timeout(&endpoint)?);
             let request = provider
                 .authorize(client.post(&endpoint))
                 .header("Content-Type", "application/json")

@@ -267,7 +267,7 @@ pub async fn generate_profile(
         .authorize(client.post(url))
         .header("Content-Type", "application/json")
         .json(&request_body)
-        .timeout(Duration::from_secs(30));
+        .timeout(provider.background_timeout(Duration::from_secs(30)));
     let response = provider
         .send_chat(request, "profile", &profile_config.model)
         .await
