@@ -412,6 +412,11 @@ mod dream_schedule_http;
 #[path = "server_surface_tests.rs"]
 mod server_surface;
 
+// Authority checks of every protected route and MCP tool for a non-admin
+// caller, and the admin statuses of the routes that check it.
+#[path = "route_authority_tests.rs"]
+mod route_authority;
+
 // ── Bench HTTP handler tests (cycle/128) ─────────────────────────
 
 /// AC2 #1: admin request to POST /v1/admin/bench/run returns 200 with task_id + started_at.
