@@ -18,7 +18,9 @@ const NO_EMBEDDER: &str = "Association failed: Internal(No embedding provider av
 /// Dreaming is off in the fixture's configuration.
 const DREAM_OFF: &str = "Dream worker is disabled in config.";
 /// The target chunk is in the caller's own stream, but the admin's default
-/// stream is the shared one, so the tool's own stream check denies it.
+/// stream is the shared one, so the tool's own stream check denies it (not
+/// a role rule: the stock admin context reaches only its memberships over
+/// MCP). `admin_works_on_its_own_stream_over_mcp` pins the positive path.
 const OTHER_STREAM: &str = "Access denied: this memory belongs to another stream.";
 
 /// One entry per tool of `tools/list`, in the order they are called (the
@@ -117,4 +119,42 @@ async fn shared_scope_roles_on_every_mcp_tool() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The admin caller on a chunk in its own default stream: `memory_history`
+/// and `memory_delete` are allowed and do their work.
+#[tokio::test]
+async fn admin_works_on_its_own_stream_over_mcp() {
+    const ADMIN: usize = 4;
+    const TARGET: &str = "role-admin-own";
+    let (app, state) = roles_app(ADMIN).await;
+    state
+        .store
+        .store_chunk(&bf_chunk(TARGET, DEFAULT_STREAM_ID, "admin own target"))
+        .expect("seed admin target");
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                   "clientInfo": {"name": "roles-test", "version": "0"}}});
+    let sid = mcp_post(&app, init, None).await.1.expect("session id");
+    let call = |id, name| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+        "params": {"name": name, "arguments": {"chunk_id": TARGET}}})
+    };
+    let (body, _) = mcp_post(&app, call(2, "memory_history"), Some(&sid)).await;
+    check_tool(&body, T::Allowed).expect("history allowed");
+    let text = body["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        text.contains(&format!("id: {TARGET}")),
+        "history entry missing: {body}"
+    );
+    let (body, _) = mcp_post(&app, call(3, "memory_delete"), Some(&sid)).await;
+    check_tool(&body, T::Allowed).expect("delete allowed");
+    let gone = state
+        .store
+        .get_chunk(TARGET)
+        .expect("get chunk")
+        .is_none_or(|c| c.deleted_at.is_some());
+    assert!(gone, "admin delete left the chunk in place: {body}");
 }
