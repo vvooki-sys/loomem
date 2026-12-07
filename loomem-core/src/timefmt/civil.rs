@@ -115,3 +115,6 @@ pub(super) fn iso_week(ymd: Ymd) -> (i32, u32) {
         Ok(week) => (ymd.0, week),
     }
 }
+
+#[cfg(test)]
+mod tests;

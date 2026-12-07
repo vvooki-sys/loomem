@@ -401,4 +401,6 @@ pub fn rfc3339_reformat(input: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+mod fuzz_tests;
+#[cfg(test)]
 mod tests;
