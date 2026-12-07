@@ -412,6 +412,10 @@ mod dream_schedule_http;
 #[path = "server_surface_tests.rs"]
 mod server_surface;
 
+// Auth runs outside the rate limiter in the stock router.
+#[path = "auth_layer_order_tests.rs"]
+mod auth_layer_order;
+
 // Authority checks of every protected route and MCP tool for a non-admin
 // caller, and the admin statuses of the routes that check it.
 #[path = "route_authority_tests.rs"]
