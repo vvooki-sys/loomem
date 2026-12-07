@@ -18,12 +18,15 @@ fn hit(id: &str, timestamp: i64) -> SearchResult {
 
 /// A future-dated document (clock stepped back, data from another host)
 /// gets at most the decay factor of age zero, so it never outranks an
-/// otherwise identical current document.
+/// otherwise identical current document. The engine clock is fixed to the
+/// same instant as the current document, so a second boundary between two
+/// clock reads cannot age it.
 #[test]
 fn a_future_dated_document_is_not_boosted() {
+    const NOW: i64 = 1_792_430_400;
     let config = crate::hybrid_search::tests::test_config();
-    let engine = HybridSearchEngine::new(config.clone());
-    let now = crate::timefmt::now().0;
+    let engine = HybridSearchEngine::with_fixed_time(config.clone(), NOW);
+    let now = NOW;
     let future = now + 30 * 86_400;
 
     assert!(engine.compute_time_decay(future, 0, &config.search.decay) <= 1.0);
