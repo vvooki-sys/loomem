@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   memberships, role and admin flag are the host's decision, and every
   protected route checks the caller's authority against them (see the
   route authority and shared-scope role entries under Security, including
-  what they leave as it is: instance-wide diagnostic counters,
+  what they leave as they are: instance-wide diagnostic counters,
   `DELETE /mcp` by session id, the error answer of MCP `memory_history` and
   `memory_delete` for an unreadable chunk, and the behaviours the
   shared-scope role entry lists). Three limits the host must know. REST
@@ -33,7 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decides by the membership role when a call names a `stream`, so a
   context whose global role and membership role on its own stream differ
   is decided differently by the two, and the host should attach contexts
-  where they agree. An ordinary profile read (`memory_profile`, `POST /v1/context-pack`) regenerates a
+  where they agree. An ordinary profile read (`memory_profile`,
+  `POST /v1/context-pack`) regenerates a
   missing, expired or stale cached profile with a model call for any
   caller who can read, so a host that wants to bound that cost has to
   bound it itself. Over MCP an admin context is bound to its memberships
