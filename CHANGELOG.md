@@ -147,6 +147,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A timestamp later than the clock (the clock was stepped back, data came
+  from another host, or ingest was stamped by a fixed evaluation clock set
+  ahead) no longer breaks time arithmetic. The decay worker leaves such a
+  chunk as it is for the cycle instead of panicking in debug builds or, in
+  release builds, wrapping its age, scoring it 0 and marking it dormant. The
+  implicit-boost cooldown counts a future `last_implicit_boost` as a boost
+  just now, so no boost is applied, instead of panicking or ignoring the
+  cooldown. The cached-profile age written to the debug log saturates at 0
+  instead of panicking debug builds with debug logging on. Search time decay
+  treats a future timestamp as age 0, so its factor is at most 1 and a
+  future-dated chunk no longer outranks an identical current one.
+
 - With `[llm] fallback_to_regex = true` (the shipped default),
   consolidation now uses regex compression for every failed compression
   call, as documented: also for a non-retryable 4xx (for example a 404 for
