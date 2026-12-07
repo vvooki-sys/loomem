@@ -194,6 +194,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A new test drives a non-admin caller over every protected route and
     every MCP tool, over an index that holds other streams' chunks, and
     fails for a route added without an authority decision.
+- The shared-scope role rules now hold on every protected route. A caller
+  on a shared-scope key needs a role that can write to write, and the Admin
+  role to delete; a private-scope key is not limited by role. Four routes
+  lacked their rule: `PUT /api/memories/{id}` (now the write rule of
+  `/v1/store`), `POST /v1/purge-namespace` and
+  `POST /api/namespace/{ns}/purge` (now the Admin-role rule of
+  `/v1/purge/{id}`), and `POST /v1/associate` (now the write rule MCP
+  `memory_associate` already applies). A refusal answers 403 with the
+  message of the route the rule comes from. The stock server's caller is an
+  Admin, so none of its responses change. Left as they are, because neither
+  the role model nor MCP settles them: `POST /v1/feedback` and MCP
+  `memory_feedback` (ratings), `POST /v1/stats/feedback` (usage
+  bookkeeping), `POST /v1/dream/trigger` (derived associations) and MCP
+  `memory_profile` with `refresh` (a derived profile). A new test drives a
+  private-scope Writer, a shared-scope Reader, Writer and Admin-role caller
+  and an admin over every protected route and every MCP tool, and checks
+  that a refused request leaves every stored chunk as it was.
 
 ## [0.6.0] - 2026-12-01
 

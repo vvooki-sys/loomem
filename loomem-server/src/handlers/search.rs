@@ -2741,6 +2741,19 @@ pub async fn associate_handler(
     axum::Extension(auth): axum::Extension<AuthContext>,
     Json(payload): Json<AssociateRequest>,
 ) -> Result<Json<AssociateResponse>, AppError> {
+    // Shared-scope write rule, as MCP `memory_associate` applies it.
+    super::ensure_shared_write(&auth)?;
+    associate(state, auth, payload).await
+}
+
+/// Body of [`associate_handler`] after the shared-scope role check
+/// (kept apart so the check does not add a branch to this already long
+/// function).
+async fn associate(
+    state: Arc<AppState>,
+    auth: AuthContext,
+    payload: AssociateRequest,
+) -> Result<Json<AssociateResponse>, AppError> {
     let start = Instant::now();
 
     if !state.config.associator.enabled {

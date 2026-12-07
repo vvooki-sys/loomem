@@ -147,6 +147,18 @@ pub(crate) fn ensure_shared_write(auth: &crate::auth::AuthContext) -> Result<(),
     Ok(())
 }
 
+/// Refuse (403) a delete of shared data by a caller whose key is
+/// shared-scope and whose role is not Admin — the rule of
+/// `POST /v1/purge/{id}`, with its message.
+pub(crate) fn ensure_shared_delete(auth: &crate::auth::AuthContext) -> Result<(), AppError> {
+    if auth.scope == crate::auth::KeyScope::Shared && !auth.role.can_delete_shared() {
+        return Err(AppError::Forbidden(
+            "Admin-only on shared scope: memory_purge requires Admin.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Shared error type for all handlers.
 #[derive(Debug)]
 pub enum AppError {

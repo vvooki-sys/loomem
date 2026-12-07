@@ -329,6 +329,19 @@ pub async fn purge_namespace_handler(
     axum::Extension(auth): axum::Extension<AuthContext>,
     Json(payload): Json<PurgeNamespaceRequest>,
 ) -> Result<Json<PurgeNamespaceResponse>, AppError> {
+    // Shared-scope purge is Admin-only, as for a single memory.
+    super::ensure_shared_delete(&auth)?;
+    purge_namespace(state, auth, payload).await
+}
+
+/// Body of [`purge_namespace_handler`] after the shared-scope role check
+/// (kept apart so the check does not add a branch to this already long
+/// function).
+async fn purge_namespace(
+    state: Arc<AppState>,
+    auth: AuthContext,
+    payload: PurgeNamespaceRequest,
+) -> Result<Json<PurgeNamespaceResponse>, AppError> {
     let user = auth.user_id.as_deref().unwrap_or("admin");
 
     // Validate stream ownership
@@ -516,6 +529,25 @@ pub async fn api_update_memory_handler(
     Path(id): Path<String>,
     axum::Extension(auth): axum::Extension<AuthContext>,
     Json(payload): Json<ApiUpdateMemoryRequest>,
+) -> Result<(StatusCode, Json<ApiUpdateMemoryResponse>), (StatusCode, Json<serde_json::Value>)> {
+    // Shared-scope write rule of `POST /v1/store`, in this route's error shape.
+    if let Err(refusal) = super::ensure_shared_write(&auth) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": refusal.to_string()})),
+        ));
+    }
+    api_update_memory(state, id, auth, payload).await
+}
+
+/// Body of [`api_update_memory_handler`] after the shared-scope role check
+/// (kept apart so the check does not add a branch to this already long
+/// function).
+async fn api_update_memory(
+    state: Arc<AppState>,
+    id: String,
+    auth: AuthContext,
+    payload: ApiUpdateMemoryRequest,
 ) -> Result<(StatusCode, Json<ApiUpdateMemoryResponse>), (StatusCode, Json<serde_json::Value>)> {
     let user = auth.user_id.as_deref().unwrap_or("admin");
 
@@ -739,6 +771,20 @@ pub async fn api_purge_namespace_handler(
     Path(ns): Path<String>,
     axum::Extension(auth): axum::Extension<AuthContext>,
     Json(payload): Json<ApiPurgeRequest>,
+) -> Result<Json<ApiPurgeResponse>, AppError> {
+    // Shared-scope purge is Admin-only, as for a single memory.
+    super::ensure_shared_delete(&auth)?;
+    api_purge_namespace(state, ns, auth, payload).await
+}
+
+/// Body of [`api_purge_namespace_handler`] after the shared-scope role check
+/// (kept apart so the check does not add a branch to this already long
+/// function).
+async fn api_purge_namespace(
+    state: Arc<AppState>,
+    ns: String,
+    auth: AuthContext,
+    payload: ApiPurgeRequest,
 ) -> Result<Json<ApiPurgeResponse>, AppError> {
     let user = auth.user_id.as_deref().unwrap_or("admin");
 
