@@ -339,10 +339,7 @@ async fn legacy_plaintext_is_backfilled_rekeyed_and_audited() {
         .as_str()
         .unwrap_or_default()
         .contains("older than 7 days"));
-    let checkpoint = format!(
-        "checkpoint-{}-120000",
-        chrono::Utc::now().format("%Y-%m-%d")
-    );
+    let checkpoint = format!("checkpoint-{}-120000", loomem_core::timefmt::today());
     std::fs::create_dir_all(root.path().join("engine/a/live/backups").join(&checkpoint)).unwrap();
 
     let first_op = format!("op-{}", client.next + 1);
@@ -466,7 +463,7 @@ async fn revoke_waits_for_a_running_maintenance_job() {
     let mut client = Client::start(root.path());
     assert_eq!(client.open(&a).await["ok"], json!(true));
     client.quiesce(&a).await;
-    let token = format!("snap-{}-test-ab", chrono::Utc::now().format("%Y%m%d"));
+    let token = format!("snap-{}-test-ab", loomem_core::timefmt::today_compact());
     client
         .ok(json!({"cmd":"encrypt_backfill","context":a,"op_id":"slow",
             "args":{"batch_size":1,"inter_batch_sleep_ms":400,"snapshot_token":token}}))

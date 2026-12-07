@@ -18,7 +18,6 @@ use search_format::{predecessors_for, token_cost};
 
 use axum::extract::State;
 use axum::Json;
-use chrono::Utc;
 use loomem_core::feedback::{ApplyRatingArgs, FeedbackService, RatingOutcome};
 use loomem_core::manifest::{classify_stream, StreamKind};
 use loomem_core::source_tag::SourceTag;
@@ -370,7 +369,7 @@ async fn store_extraction_meta(
     let probe_enabled =
         state.config.knowledge_extraction.enabled && loomem_core::event_date::extraction_enabled();
     let event_date = if probe_enabled {
-        let anchor_date = Utc::now().format("%Y-%m-%d").to_string();
+        let anchor_date = loomem_core::timefmt::today();
         loomem_core::event_date::extract_event_date(
             &state.http_client,
             &state.config.llm,
@@ -488,7 +487,7 @@ async fn tool_store_inner(
         .map(|m| state.pii_filter.sanitize_json(m));
 
     let id = record_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let timestamp = Utc::now().timestamp() as u64;
+    let timestamp = loomem_core::timefmt::now_secs();
     let stream = stream_id.to_string();
     let audit_actor = user_id.clone().unwrap_or_else(|| "default".to_string());
     let subject = args.subject.unwrap_or_else(|| "user".into());
@@ -1192,7 +1191,7 @@ async fn tool_stats(
     let _args: StatsArgs = serde_json::from_value(args).unwrap_or(StatsArgs { stream: None });
 
     let opts = loomem_core::stream_stats::ComputeOpts {
-        now: u64::try_from(chrono::Utc::now().timestamp()).unwrap_or(0),
+        now: u64::try_from(loomem_core::timefmt::now().0).unwrap_or(0),
         min_chunks_to_consolidate: u64::try_from(
             state.config.worker.consolidation.min_chunks_to_consolidate,
         )
@@ -1781,7 +1780,7 @@ async fn tool_feedback(
         return Ok(ToolResult::error(format!("validation failed: {e}")));
     }
 
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = loomem_core::timefmt::now_millis();
     let event_id = uuid::Uuid::new_v4().to_string();
     let agent_id = auth
         .user_id

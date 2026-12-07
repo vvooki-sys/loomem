@@ -222,14 +222,13 @@ fn backfill_params(
     let snapshot_token = match args.and_then(|args| args.get("snapshot_token")) {
         Some(token) => {
             let token = token.as_str().context("snapshot_token must be a string")?;
-            let today = chrono::Utc::now().date_naive();
-            crate::handlers::backfill_encrypt::validate_snapshot_token(token, today)
+            crate::handlers::backfill_encrypt::validate_snapshot_token_today(token)
                 .map_err(|reason| anyhow::anyhow!(reason))?;
             token.to_owned()
         }
         None => {
             let checkpoint = newest_checkpoint(root)?;
-            let date = chrono::Utc::now().format("%Y%m%d");
+            let date = loomem_core::timefmt::today_compact();
             format!("snap-{date}-hosted-{}{}", hex(&checkpoint), hex(operation))
         }
     };
@@ -279,9 +278,11 @@ fn checkpoint_is_fresh(name: &str, path: &Path) -> bool {
     let dated = name
         .strip_prefix("checkpoint-")
         .and_then(|rest| rest.get(..10))
-        .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok());
+        .and_then(loomem_core::timefmt::parse_ymd_dashed);
     match dated {
-        Some(date) => (chrono::Utc::now().date_naive() - date).num_days() <= 7,
+        Some(date) => crate::handlers::backfill_encrypt::utc_today()
+            .and_then(|today| loomem_core::timefmt::date_days_between(today, date))
+            .is_some_and(|age_days| age_days <= 7),
         None => std::fs::metadata(path)
             .and_then(|meta| meta.modified())
             .ok()

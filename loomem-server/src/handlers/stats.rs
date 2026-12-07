@@ -180,7 +180,7 @@ pub async fn stats_feedback_handler(
     axum::Extension(auth): axum::Extension<AuthContext>,
     Json(payload): Json<FeedbackRequest>,
 ) -> Result<Json<FeedbackResponse>, AppError> {
-    let now = chrono::Utc::now().timestamp() as u64;
+    let now = loomem_core::timefmt::now_secs();
 
     let record = FeedbackRecord {
         chunk_id: payload.chunk_id,

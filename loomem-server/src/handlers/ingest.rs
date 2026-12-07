@@ -3,7 +3,6 @@ pub(crate) mod sanitize;
 #[cfg(feature = "hosted-engine")]
 pub(crate) mod write_phase;
 use axum::{extract::State, http::StatusCode, Json};
-use chrono::Utc;
 use loomem_core::intent_log::OpType;
 use loomem_core::source_tag::SourceTag;
 use loomem_core::storage::{persist_chunk_with_index, Chunk, PersistChunkArgs};
@@ -200,10 +199,10 @@ pub async fn persist_chunk(
             state.config.storage.data_dir.join("audit")
         };
         let _ = std::fs::create_dir_all(&audit_dir);
-        let date_str = Utc::now().format("%Y-%m-%d").to_string();
+        let date_str = loomem_core::timefmt::today();
         let audit_path = audit_dir.join(format!("{}.jsonl", date_str));
         let audit_line = json!({
-            "ts": Utc::now().to_rfc3339(),
+            "ts": loomem_core::timefmt::now_rfc3339(),
             "op": "store",
             "ns": ns_name,
             "stream": stream,
@@ -347,7 +346,7 @@ pub async fn store_handler(
     Json(payload): Json<StoreRequest>,
 ) -> Result<Json<StoreResponse>, AppError> {
     let id = uuid::Uuid::new_v4().to_string();
-    let timestamp = Utc::now().timestamp();
+    let timestamp = loomem_core::timefmt::now().0;
 
     let user_id = payload.user_id.unwrap_or_else(|| "default".to_string());
     let app_id = payload.app_id.unwrap_or_else(|| "default".to_string());

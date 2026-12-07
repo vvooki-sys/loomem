@@ -702,7 +702,7 @@ pub(crate) fn chunk_to_memory_item(
     let confidence = chunk.score;
     // Pre-existing decay-age computation relocated verbatim from the list
     // mapping — `as` casts kept byte-identical on purpose.
-    let age_days = (chrono::Utc::now().timestamp() as u64).saturating_sub(chunk.timestamp) / 86400;
+    let age_days = loomem_core::timefmt::now_secs().saturating_sub(chunk.timestamp) / 86400;
     let decay = 1.0 - (-0.01 * age_days as f64).exp();
 
     serde_json::json!({
@@ -1705,10 +1705,9 @@ fn build_extracted_fact_chunk(
     ke_model: &str,
 ) -> loomem_core::storage::Chunk {
     let id = uuid::Uuid::new_v4().to_string();
-    // Relocated antipattern: `as u64` cast (pre-existing in original fn body).
-    // chrono::Utc::now().timestamp() returns i64 which is always >= 0 at this
-    // point in history. Documented per CLAUDE.md §2 — see cycles/52-close.md §11 Findings.
-    let ts = chrono::Utc::now().timestamp() as u64;
+    // `now_secs` is the former `Utc::now().timestamp() as u64`: the same
+    // value for any clock after 1970.
+    let ts = loomem_core::timefmt::now_secs();
     let extraction_meta = fact.to_extraction_meta(Some(src_chunk.id.clone()), ke_model);
     loomem_core::storage::Chunk {
         id,
