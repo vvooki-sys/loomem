@@ -293,6 +293,10 @@ async fn app_for(auth: AuthContext) -> (axum::Router, axum::Router, Arc<AppState
     config.namespaces.insert("foreign".into(), FOREIGN.into());
     // On, so that /v1/associate reaches its stream check.
     config.associator.enabled = true;
+    // No model key, whatever the environment holds: a route that would call
+    // a model (a profile or manifest build, for example) fails fast instead.
+    config.llm.api_key = None;
+    config.llm.api_key_env = "LOOMEM_TEST_NO_MODEL_KEY".to_string();
     let (admin, state) = make_test_app_cfg(config);
     state
         .store
@@ -787,3 +791,7 @@ mod mcp;
 // By-id routes over a row the store cannot decode.
 #[path = "route_authority_unreadable_tests.rs"]
 mod unreadable;
+
+// Shared-scope role rules for five callers over every route and tool.
+#[path = "route_authority_roles_tests.rs"]
+mod roles;
