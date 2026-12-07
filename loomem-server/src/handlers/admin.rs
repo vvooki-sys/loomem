@@ -15,6 +15,10 @@ use tracing::warn;
 
 mod graph_publication;
 mod reembed;
+#[cfg(test)]
+mod reprocess_clock_tests;
+mod reprocess_fact;
+use reprocess_fact::{reprocess_source_chunk, ChunkTally};
 
 /// Local duplicate of `search.rs::prepare_llm_input` — kept in sync by construction.
 /// Both wrap `sanitize_with_sources` + emit one warn per detection (with source tag
@@ -1699,17 +1703,18 @@ async fn mark_source_chunk_reprocessed(
 /// Pure builder: constructs a new L1 `Chunk` for an extracted fact.
 ///
 /// `ke_model` is `config.knowledge_extraction.model`. No I/O.
+/// `now` stamps the chunk; a clock before 1970 has no `u64` timestamp, so
+/// the builder returns `None` and nothing may be stored.
 fn build_extracted_fact_chunk(
     src_chunk: &loomem_core::storage::Chunk,
     fact: &loomem_core::memory_extractor::ExtractedFact,
     ke_model: &str,
-) -> loomem_core::storage::Chunk {
+    now: loomem_core::timefmt::UnixInstant,
+) -> Option<loomem_core::storage::Chunk> {
     let id = uuid::Uuid::new_v4().to_string();
-    // `now_secs` is the former `Utc::now().timestamp() as u64`: the same
-    // value for any clock after 1970.
-    let ts = loomem_core::timefmt::now_secs();
+    let ts = u64::try_from(now.0).ok()?;
     let extraction_meta = fact.to_extraction_meta(Some(src_chunk.id.clone()), ke_model);
-    loomem_core::storage::Chunk {
+    Some(loomem_core::storage::Chunk {
         id,
         content: fact.content.clone(),
         stream: src_chunk.stream.clone(),
@@ -1754,7 +1759,7 @@ fn build_extracted_fact_chunk(
         provenance_role: loomem_core::storage::ProvenanceRole::Claim,
         fragment: None,
         extra: Default::default(),
-    }
+    })
 }
 
 /// Dedup + contradiction decision for a single extracted fact.
@@ -1884,90 +1889,12 @@ async fn run_reprocess_loop(
     candidates: Vec<loomem_core::storage::Chunk>,
     batch_size: usize,
 ) {
-    let mut processed = 0u64;
-    let mut facts_created = 0u64;
-    let mut dedup_skipped = 0u64;
-    let mut contradictions = 0u64;
-    let mut errors = 0u64;
+    let mut totals = ChunkTally::default();
 
     for batch in candidates.chunks(batch_size) {
         for chunk in batch {
-            let facts = match loomem_core::memory_extractor::extract_memories(
-                &state.http_client,
-                &state.config.llm,
-                &state.config.knowledge_extraction,
-                &chunk.content,
-            )
-            .await
-            {
-                // /157 S1: partial chunk failures logged; extracted facts
-                // still flow into the reprocess pipeline.
-                Ok(outcome) => reprocess_outcome_facts(outcome, &chunk.id),
-                Err(e) => {
-                    tracing::warn!("Failed to extract from chunk {}: {}", chunk.id, e);
-                    errors += 1;
-                    processed += 1;
-                    continue;
-                }
-            };
-
-            if !facts.is_empty() {
-                if let Err(_e) = mark_source_chunk_reprocessed(&state, chunk).await {
-                    errors += 1;
-                    continue;
-                }
-            }
-
-            for fact in &facts {
-                let new_chunk = build_extracted_fact_chunk(
-                    chunk,
-                    fact,
-                    &state.config.knowledge_extraction.model,
-                );
-                // Capture ts before decide_persist_action consumes new_chunk.
-                // Relocated antipattern: `as i64` cast (pre-existing in original fn body).
-                // Unix timestamp u64 fits i64 for any foreseeable date.
-                // Documented per CLAUDE.md §2 — see cycles/52-close.md §11 Findings.
-                let ts_i64 = new_chunk.timestamp as i64;
-                let stream = chunk.stream.clone();
-                let content = fact.content.clone();
-                match decide_persist_action(&state, chunk, fact, new_chunk).await {
-                    PersistAction::Skip => {
-                        dedup_skipped += 1;
-                    }
-                    PersistAction::Store(nc) => {
-                        match super::ingest::persist_chunk(
-                            &state, nc, &content, "default", "default", &stream, 1, ts_i64, None,
-                            None,
-                        )
-                        .await
-                        {
-                            Ok(_) => facts_created += 1,
-                            Err(e) => {
-                                tracing::warn!("Failed to persist reprocessed fact: {:?}", e);
-                                errors += 1;
-                            }
-                        }
-                    }
-                    PersistAction::Supersede(nc) => {
-                        contradictions += 1;
-                        match super::ingest::persist_chunk(
-                            &state, nc, &content, "default", "default", &stream, 1, ts_i64, None,
-                            None,
-                        )
-                        .await
-                        {
-                            Ok(_) => facts_created += 1,
-                            Err(e) => {
-                                tracing::warn!("Failed to persist reprocessed fact: {:?}", e);
-                                errors += 1;
-                            }
-                        }
-                    }
-                }
-            }
-
-            processed += 1;
+            let tally = reprocess_source_chunk(&state, chunk, loomem_core::timefmt::now()).await;
+            totals.add(&tally);
         }
 
         // Throttle: 30s between batches
@@ -1976,7 +1903,7 @@ async fn run_reprocess_loop(
 
     tracing::info!(
         "Reprocess legacy complete: processed={}, facts_created={}, dedup_skipped={}, contradictions={}, errors={}",
-        processed, facts_created, dedup_skipped, contradictions, errors
+        totals.processed, totals.facts_created, totals.dedup_skipped, totals.contradictions, totals.errors
     );
 }
 
@@ -2591,7 +2518,9 @@ mod reprocess_handler_tests {
             confidence: 0.95,
             attributed_to: None,
         };
-        let result = build_extracted_fact_chunk(&src, &fact, "gpt-4.1-mini");
+        let result = build_extracted_fact_chunk(&src, &fact, "gpt-4.1-mini", (1_792_432_800, 0))
+            .expect("a clock after 1970 builds a chunk");
+        assert_eq!(result.timestamp, 1_792_432_800);
         assert_eq!(result.level, 1, "extracted fact must be level=1");
         assert_eq!(result.stream, src.stream, "stream must match source chunk");
         assert_eq!(

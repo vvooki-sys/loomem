@@ -180,7 +180,21 @@ pub async fn stats_feedback_handler(
     axum::Extension(auth): axum::Extension<AuthContext>,
     Json(payload): Json<FeedbackRequest>,
 ) -> Result<Json<FeedbackResponse>, AppError> {
-    let now = loomem_core::timefmt::now_secs();
+    store_feedback_at(&state, &auth, payload, loomem_core::timefmt::now())?;
+
+    Ok(Json(FeedbackResponse { ok: true }))
+}
+
+/// Persist one feedback record stamped with `now` (injected so a test can
+/// pass a clock before 1970, which has no `u64` timestamp and is refused).
+fn store_feedback_at(
+    state: &AppState,
+    auth: &AuthContext,
+    payload: FeedbackRequest,
+    now: loomem_core::timefmt::UnixInstant,
+) -> Result<(), AppError> {
+    let now = u64::try_from(now.0)
+        .map_err(|_| AppError::Internal(anyhow::anyhow!("system clock reads before 1970")))?;
 
     let record = FeedbackRecord {
         chunk_id: payload.chunk_id,
@@ -191,8 +205,7 @@ pub async fn stats_feedback_handler(
     };
 
     StatsAggregator::store_feedback(&state.store, &record)?;
-
-    Ok(Json(FeedbackResponse { ok: true }))
+    Ok(())
 }
 
 // ---- ECA-12: Advisory endpoint ----
@@ -474,5 +487,45 @@ fn parse_period_to_hours(period: &str) -> Result<usize, String> {
             "Invalid period format '{}'. Use Nd (days) or Nh (hours), e.g. '7d' or '24h'",
             period
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A clock before 1970 has no `u64` timestamp: `POST /v1/stats/feedback`
+    /// answers 500 (`AppError::Internal`) and writes no feedback record; a
+    /// valid clock reading is the record's timestamp.
+    #[test]
+    fn feedback_refuses_a_clock_before_1970() {
+        let (_app, state) = crate::tests::make_test_app();
+        let auth = AuthContext::single_stream(
+            "clock",
+            loomem_core::storage::UserRole::Admin,
+            crate::auth::KeyScope::Private,
+            None,
+            true,
+        );
+        let payload = || FeedbackRequest {
+            chunk_id: "chunk-1".into(),
+            useful: false,
+            rank_position: None,
+        };
+        let records = || -> Vec<FeedbackRecord> {
+            state
+                .store
+                .prefix_scan(b"feedback:clock:")
+                .map(|(_, value)| serde_json::from_slice(&value).unwrap())
+                .collect()
+        };
+        let refused = store_feedback_at(&state, &auth, payload(), (-1, 0));
+        assert!(matches!(refused, Err(AppError::Internal(_))));
+        assert!(records().is_empty());
+
+        store_feedback_at(&state, &auth, payload(), (1_792_432_800, 0)).unwrap();
+        let stored = records();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].timestamp, 1_792_432_800);
     }
 }

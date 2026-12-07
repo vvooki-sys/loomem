@@ -1,5 +1,6 @@
 pub(crate) mod graph;
 pub(crate) mod sanitize;
+mod store_entry;
 #[cfg(feature = "hosted-engine")]
 pub(crate) mod write_phase;
 use axum::{extract::State, http::StatusCode, Json};
@@ -10,6 +11,7 @@ use loomem_core::{embeddings, TextDocument};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
+pub use store_entry::store_handler;
 use tracing::warn;
 
 use super::types::{RetagAllResponse, StoreRequest, StoreResponse};
@@ -340,13 +342,15 @@ async fn classify_and_store_content_type(state: &Arc<AppState>, chunk_id: &str, 
     }
 }
 
-pub async fn store_handler(
-    State(state): State<Arc<AppState>>,
-    axum::Extension(auth): axum::Extension<AuthContext>,
-    Json(payload): Json<StoreRequest>,
+/// The store itself; `timestamp` and `stored_timestamp` are the same
+/// non-negative seconds as `i64` and `u64`.
+async fn store_stamped(
+    state: Arc<AppState>,
+    auth: AuthContext,
+    payload: StoreRequest,
+    (timestamp, stored_timestamp): (i64, u64),
 ) -> Result<Json<StoreResponse>, AppError> {
     let id = uuid::Uuid::new_v4().to_string();
-    let timestamp = loomem_core::timefmt::now().0;
 
     let user_id = payload.user_id.unwrap_or_else(|| "default".to_string());
     let app_id = payload.app_id.unwrap_or_else(|| "default".to_string());
@@ -505,7 +509,7 @@ pub async fn store_handler(
         stream: stream.clone(),
         level,
         score: 1.0,
-        timestamp: timestamp as u64,
+        timestamp: stored_timestamp,
         consolidated: false,
         dormant: false,
         in_progress: false,
@@ -523,8 +527,8 @@ pub async fn store_handler(
             .and_then(|m| m.get("created_by"))
             .and_then(|v| v.as_str())
             .map(|s| s.to_string()),
-        updated_at: Some(timestamp as u64),
-        valid_from: Some(payload.valid_from.unwrap_or(timestamp as u64)),
+        updated_at: Some(stored_timestamp),
+        valid_from: Some(payload.valid_from.unwrap_or(stored_timestamp)),
         valid_until: payload.valid_until,
         is_latest: true,
         superseded_by: None,

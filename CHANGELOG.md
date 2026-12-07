@@ -64,10 +64,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and request-level tests pin the search date filters, cache identities
   and explicit bounds derived from such references. Inputs that used to
   panic: a system clock before 1970 or past the calendar range made every
-  clock read panic; now timestamps take the negative seconds (wrapped where
-  the code cast to `u64`, `0` where it clamped), and past the calendar range
-  the snapshot-token checks refuse with an error and an existing checkpoint
-  counts as not fresh. Two public functions take primitive values:
+  clock read panic. Now a write stamped with a clock before 1970 fails
+  instead of storing a wrong timestamp, and nothing is written:
+  `POST /v1/store` and `POST /v1/stats/feedback` answer 500, and MCP
+  `memory_store` answers with a tool error. The legacy reprocess job skips
+  such a source chunk before extraction (no model call), counts it as an
+  error and leaves the chunk as it was, so it can be retried. Feedback
+  rating events record the clock's true, negative milliseconds. Reads that
+  only feed a response (stream stats, ranking, decay, filter bounds) take
+  the negative seconds, wrapped or clamped to `0` where the code converted
+  to `u64`. Past the calendar range the snapshot-token checks refuse with an
+  error and an existing checkpoint counts as not fresh. Two public functions
+  take primitive values:
   `handlers::date_filter::extract_date_filter_at` takes the reference time
   as `timefmt::UnixInstant`, and
   `handlers::backfill_encrypt::validate_snapshot_token` takes today as

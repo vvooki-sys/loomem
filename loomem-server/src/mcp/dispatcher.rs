@@ -9,12 +9,18 @@ mod ingest;
 mod search_format;
 #[cfg(test)]
 mod search_format_tests;
+#[cfg(test)]
+mod store_clock_tests;
+mod store_stamp;
 use dream::tool_dream;
 use grouping::render_for;
 use ingest::tool_ingest;
 #[cfg(feature = "evaluation")]
 pub(crate) use ingest::{expected_bytes, ExpectedFact};
 use search_format::{predecessors_for, token_cost};
+#[cfg(feature = "hosted-engine")]
+pub(crate) use store_stamp::hosted_store;
+use store_stamp::tool_store;
 
 use axum::extract::State;
 use axum::Json;
@@ -420,33 +426,13 @@ pub fn mcp_write_trust_level(source: &str, honor_caller: bool) -> String {
     }
 }
 
-async fn tool_store(
-    state: &Arc<AppState>,
-    args: Value,
-    stream_id: &str,
-    user_id: Option<String>,
-) -> Result<ToolResult, JsonRpcError> {
-    tool_store_inner(state, args, stream_id, user_id, None).await
-}
-
-#[cfg(feature = "hosted-engine")]
-#[allow(dead_code)] // only the Hosted library target calls this
-pub(crate) async fn hosted_store(
-    state: &Arc<AppState>,
-    args: Value,
-    stream_id: &str,
-    user_id: Option<String>,
-    record_id: String,
-) -> Result<ToolResult, JsonRpcError> {
-    tool_store_inner(state, args, stream_id, user_id, Some(record_id)).await
-}
-
 async fn tool_store_inner(
     state: &Arc<AppState>,
     args: Value,
     stream_id: &str,
     user_id: Option<String>,
     record_id: Option<String>,
+    timestamp: u64,
 ) -> Result<ToolResult, JsonRpcError> {
     let args: StoreArgs =
         serde_json::from_value(args).map_err(|e| JsonRpcError::invalid_params(&e.to_string()))?;
@@ -487,7 +473,6 @@ async fn tool_store_inner(
         .map(|m| state.pii_filter.sanitize_json(m));
 
     let id = record_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let timestamp = loomem_core::timefmt::now_secs();
     let stream = stream_id.to_string();
     let audit_actor = user_id.clone().unwrap_or_else(|| "default".to_string());
     let subject = args.subject.unwrap_or_else(|| "user".into());
