@@ -344,13 +344,13 @@ fn classify_fact_type(content: &str) -> loomem_core::storage::FactType {
 /// timestamp; pre-1970 dates cannot be represented in the `u64` field and
 /// fall back too.
 fn event_date_routing(
-    event_date: Option<chrono::NaiveDate>,
+    event_date: Option<loomem_core::timefmt::Ymd>,
     timestamp: u64,
 ) -> (Option<String>, u64) {
-    let iso = event_date.map(|d| d.format("%Y-%m-%d").to_string());
+    let iso = event_date.and_then(loomem_core::timefmt::date_ymd);
     let unix = event_date
-        .and_then(|d| d.and_hms_opt(0, 0, 0))
-        .and_then(|dt| u64::try_from(dt.and_utc().timestamp()).ok());
+        .and_then(|d| loomem_core::timefmt::date_at_hms_unix(d, 0, 0, 0))
+        .and_then(|secs| u64::try_from(secs).ok());
     (iso, unix.unwrap_or(timestamp))
 }
 
@@ -379,7 +379,7 @@ async fn store_extraction_meta(
             &anchor_date,
         )
         .await
-        .and_then(|(year, month, day)| chrono::NaiveDate::from_ymd_opt(year, month, day))
+        .filter(|&date| loomem_core::timefmt::date_is_valid(date))
     } else {
         None
     };
@@ -1889,8 +1889,7 @@ mod tests {
     /// — exactly the pair `tool_store` writes into the chunk literal.
     #[test]
     fn ac1_event_date_routing_maps_date_to_valid_from() {
-        let date = chrono::NaiveDate::from_ymd_opt(1992, 12, 1).expect("valid date");
-        let (iso, valid_from) = event_date_routing(Some(date), 1_750_000_000);
+        let (iso, valid_from) = event_date_routing(Some((1992, 12, 1)), 1_750_000_000);
         assert_eq!(iso.as_deref(), Some("1992-12-01"));
         // 1992-12-01 00:00:00 UTC
         assert_eq!(valid_from, 723_168_000);
@@ -1911,8 +1910,7 @@ mod tests {
     /// still records the date for provenance).
     #[test]
     fn ac1_event_date_routing_pre_1970_falls_back() {
-        let date = chrono::NaiveDate::from_ymd_opt(1956, 6, 15).expect("valid date");
-        let (iso, valid_from) = event_date_routing(Some(date), 1_750_000_000);
+        let (iso, valid_from) = event_date_routing(Some((1956, 6, 15)), 1_750_000_000);
         assert_eq!(iso.as_deref(), Some("1956-06-15"));
         assert_eq!(valid_from, 1_750_000_000);
     }

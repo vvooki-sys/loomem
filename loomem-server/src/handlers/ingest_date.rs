@@ -1,5 +1,4 @@
 //! Date provenance for the versioned MCP ingestion contract only.
-use chrono::{DateTime, NaiveDate};
 use loomem_core::storage::{is_ingest_fact_shape, is_ingest_fragment, is_ingest_source, Chunk};
 
 /// Date prefix contents (without brackets), or `None` for unchanged legacy rendering.
@@ -28,8 +27,7 @@ pub(crate) fn new_ingest_date_prefix(chunk: &Chunk) -> Option<String> {
     }
     let recorded = i64::try_from(chunk.timestamp)
         .ok()
-        .and_then(|timestamp| DateTime::from_timestamp(timestamp, 0))
-        .map(|date| date.format("%Y-%m-%d").to_string())
+        .and_then(utc_day)
         .unwrap_or_else(|| "unknown".to_string());
     Some(format!("recorded:{recorded}"))
 }
@@ -39,12 +37,7 @@ pub(crate) fn date_prefix(chunk: Option<&Chunk>, timestamp: Option<i64>) -> Stri
     chunk
         .and_then(new_ingest_date_prefix)
         .or_else(|| chunk.and_then(|chunk| chunk.extraction_meta.as_ref()?.event_date.clone()))
-        .unwrap_or_else(|| {
-            timestamp
-                .and_then(|value| DateTime::from_timestamp(value, 0))
-                .map(|date| date.format("%Y-%m-%d").to_string())
-                .unwrap_or_default()
-        })
+        .unwrap_or_else(|| timestamp.and_then(utc_day).unwrap_or_default())
 }
 
 /// `memory_search` date tag for one hit, choosing the axis the query filtered
@@ -69,8 +62,7 @@ pub(crate) fn search_date_prefix(
     let recorded = chunk
         .and_then(|chunk| i64::try_from(chunk.timestamp).ok())
         .or(timestamp)
-        .and_then(|value| DateTime::from_timestamp(value, 0))
-        .map(|date| date.format("%Y-%m-%d").to_string());
+        .and_then(utc_day);
     let owned = chunk.is_some_and(|chunk| new_ingest_date_prefix(chunk).is_some());
     match recorded {
         Some(date) if owned => format!("recorded:{date}"),
@@ -109,9 +101,14 @@ pub(crate) fn context_line(chunk: &Chunk, timestamp: i64) -> String {
     }
 }
 
+/// UTC day (`%Y-%m-%d`) of whole unix seconds; `None` outside the calendar range.
+fn utc_day(timestamp: i64) -> Option<String> {
+    loomem_core::timefmt::instant_day(timestamp, 0)
+}
+
 fn canonical_date(value: &str) -> Option<&str> {
-    let parsed = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
-    (parsed.format("%Y-%m-%d").to_string() == value).then_some(value)
+    let parsed = loomem_core::timefmt::parse_ymd_dashed(value)?;
+    (loomem_core::timefmt::date_ymd(parsed).as_deref() == Some(value)).then_some(value)
 }
 
 #[cfg(test)]

@@ -83,9 +83,9 @@ pub(crate) fn reconstruct(
 
 fn validate_date(date: Option<&str>) -> anyhow::Result<()> {
     if let Some(date) = date {
-        let parsed = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")?;
+        let parsed = loomem_core::timefmt::parse_ymd_dashed(date).context("invalid date")?;
         ensure!(
-            parsed.format("%Y-%m-%d").to_string() == date,
+            loomem_core::timefmt::date_ymd(parsed).as_deref() == Some(date),
             "noncanonical date"
         );
     }

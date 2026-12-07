@@ -192,9 +192,9 @@ fn prepare<'a>(
     let args: IngestArgs = serde_json::from_value(args)
         .map_err(|_| JsonRpcError::invalid_params("Invalid ingest arguments"))?;
     if let Some(date) = args.conversation_date.as_deref() {
-        let parsed = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
-            .map_err(|_| JsonRpcError::invalid_params("conversation_date must be YYYY-MM-DD"))?;
-        if parsed.format("%Y-%m-%d").to_string() != date {
+        let parsed = loomem_core::timefmt::parse_ymd_dashed(date)
+            .ok_or_else(|| JsonRpcError::invalid_params("conversation_date must be YYYY-MM-DD"))?;
+        if loomem_core::timefmt::date_ymd(parsed).as_deref() != Some(date) {
             return Err(JsonRpcError::invalid_params(
                 "conversation_date must be YYYY-MM-DD",
             ));
@@ -384,9 +384,9 @@ fn fact_meta(context: &IngestContext<'_>, fact: &ExtractedFact) -> ExtractionMet
         *value = context.state.pii_filter.redact_for_sink(value);
     }
     meta.event_date = meta.event_date.filter(|date| {
-        chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
-            .ok()
-            .is_some_and(|parsed| parsed.format("%Y-%m-%d").to_string() == *date)
+        loomem_core::timefmt::parse_ymd_dashed(date)
+            .and_then(loomem_core::timefmt::date_ymd)
+            .is_some_and(|printed| printed == *date)
     });
     meta
 }

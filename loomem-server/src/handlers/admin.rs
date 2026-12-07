@@ -606,9 +606,8 @@ pub async fn api_update_memory_handler(
                 .extraction_meta
                 .as_ref()
                 .and_then(|m| m.event_date.as_ref())
-                .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-                .and_then(|nd| nd.and_hms_opt(0, 0, 0))
-                .map(|dt| dt.and_utc().timestamp()),
+                .and_then(|d| loomem_core::timefmt::parse_ymd_dashed(d))
+                .and_then(|date| loomem_core::timefmt::date_at_hms_unix(date, 0, 0, 0)),
             source_agent: chunk.source.as_ref().map(|s| s.agent.clone()),
         };
         let _ = tantivy.index_chunk_document(doc, &chunk);

@@ -18,7 +18,6 @@
 use super::search_format::{cap_chars, render_line, render_lines, Predecessor};
 use crate::handlers::types::SearchResult;
 use crate::AppState;
-use chrono::NaiveDate;
 use loomem_core::config::SearchGroupBy;
 use loomem_core::storage::{Chunk, RocksDbStore};
 use serde_json::Value;
@@ -161,6 +160,6 @@ fn day_key(ts: &str) -> String {
         .unwrap_or(ts);
     value
         .get(..10)
-        .filter(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok())
+        .filter(|day| loomem_core::timefmt::parse_ymd_dashed(day).is_some())
         .map_or_else(|| UNKNOWN_DATE.to_string(), str::to_string)
 }
