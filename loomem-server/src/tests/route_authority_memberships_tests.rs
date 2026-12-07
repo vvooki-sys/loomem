@@ -9,7 +9,7 @@
 //!
 //! Included from `route_authority_roles_tests.rs` via `#[path]`, so
 //! `super::*` is that module (the callers, `stored_rows`, `mcp_post`,
-//! `gate_refused`) and, through it, the route-authority fixture.
+//! `check_tool`) and, through it, the route-authority fixture.
 
 use super::*;
 
@@ -66,45 +66,90 @@ enum Op {
     Mcp(&'static str, Value),
 }
 
+/// Expected answer: an exact REST status, or an MCP outcome.
+#[derive(Clone, Copy, Debug)]
+enum Want {
+    Rest(u16),
+    Mcp(T),
+}
+
+/// What an allowed call must have done to the store.
+#[derive(Clone, Copy, Debug)]
+enum Effect {
+    /// A chunk with this content now exists in this stream.
+    Stored(&'static str, &'static str),
+    /// This chunk is gone or marked deleted.
+    Deleted(&'static str),
+    /// A refusal: the whole keyspace is unchanged.
+    Unchanged,
+}
+
 struct MixCase {
     label: &'static str,
     caller: fn() -> AuthContext,
     op: Op,
-    allowed: bool,
+    want: Want,
+    effect: Effect,
 }
 
-fn mix(label: &'static str, caller: fn() -> AuthContext, op: Op, allowed: bool) -> MixCase {
+fn mix(
+    label: &'static str,
+    caller: fn() -> AuthContext,
+    op: Op,
+    want: Want,
+    effect: Effect,
+) -> MixCase {
     MixCase {
         label,
         caller,
         op,
-        allowed,
+        want,
+        effect,
     }
 }
 
+fn store_op(content: &'static str, stream: Option<&'static str>) -> Op {
+    let mut args = json!({ "content": content });
+    if let Some(s) = stream {
+        args["stream"] = json!(s);
+    }
+    Op::Mcp("memory_store", args)
+}
+
+fn delete_op(id: &'static str, stream: Option<&'static str>) -> Op {
+    let mut args = json!({ "chunk_id": id });
+    if let Some(s) = stream {
+        args["stream"] = json!(s);
+    }
+    Op::Mcp("memory_delete", args)
+}
+
+// §complexity carve-out: declarative table, CC=1
 fn mix_cases() -> Vec<MixCase> {
+    use Effect::{Deleted, Stored, Unchanged};
     let (a, b, c) = (
         shared_reader_private_writer as fn() -> AuthContext,
         shared_writer_shared_reader as fn() -> AuthContext,
         admin_role_reader_membership as fn() -> AuthContext,
     );
+    let mcp_ok = Want::Mcp(T::Allowed);
+    let mcp_no = Want::Mcp(T::Refused);
     vec![
         // (a) The private Writer membership decides over MCP; REST uses the
         // global shared-scope Reader role and refuses.
         mix(
             "a: MCP store on the second stream",
             a,
-            Op::Mcp("memory_store", json!({"content": "mm", "stream": SECOND})),
-            true,
+            store_op("mm-a-store", Some(SECOND)),
+            mcp_ok,
+            Stored("mm-a-store", SECOND),
         ),
         mix(
             "a: MCP delete on the second stream",
             a,
-            Op::Mcp(
-                "memory_delete",
-                json!({"chunk_id": "mm-second", "stream": SECOND}),
-            ),
-            true,
+            delete_op("mm-second", Some(SECOND)),
+            mcp_ok,
+            Deleted("mm-second"),
         ),
         mix(
             "a: REST store on the second stream",
@@ -112,31 +157,32 @@ fn mix_cases() -> Vec<MixCase> {
             Op::Rest(
                 "POST /v1/store",
                 "/v1/store",
-                json!({"content": "mm", "stream": SECOND}),
+                json!({"content": "mm-a-rest", "stream": SECOND}),
             ),
-            false,
+            Want::Rest(403),
+            Unchanged,
         ),
         mix(
             "a: REST delete of a second-stream chunk",
             a,
             Op::Rest("POST /v1/delete", "/v1/delete", json!({"id": "mm-second"})),
-            false,
+            Want::Rest(403),
+            Unchanged,
         ),
         // (b) The shared Reader membership decides over MCP.
         mix(
             "b: MCP store on the second stream",
             b,
-            Op::Mcp("memory_store", json!({"content": "mm", "stream": SECOND})),
-            false,
+            store_op("mm-b-store", Some(SECOND)),
+            mcp_no,
+            Unchanged,
         ),
         mix(
             "b: MCP delete on the second stream",
             b,
-            Op::Mcp(
-                "memory_delete",
-                json!({"chunk_id": "mm-second", "stream": SECOND}),
-            ),
-            false,
+            delete_op("mm-second", Some(SECOND)),
+            mcp_no,
+            Unchanged,
         ),
         // (c) REST and MCP disagree here; this pins current behaviour, not a
         // design: the global role decides without `stream`, the membership
@@ -145,34 +191,36 @@ fn mix_cases() -> Vec<MixCase> {
             "c: REST delete of an own chunk",
             c,
             Op::Rest("POST /v1/delete", "/v1/delete", json!({"id": "mm-own-1"})),
-            true,
+            Want::Rest(200),
+            Deleted("mm-own-1"),
         ),
         mix(
             "c: MCP delete without stream",
             c,
-            Op::Mcp("memory_delete", json!({"chunk_id": "mm-own-2"})),
-            true,
+            delete_op("mm-own-2", None),
+            mcp_ok,
+            Deleted("mm-own-2"),
         ),
         mix(
             "c: MCP delete naming its own stream",
             c,
-            Op::Mcp(
-                "memory_delete",
-                json!({"chunk_id": "mm-own-3", "stream": OWN}),
-            ),
-            false,
+            delete_op("mm-own-3", Some(OWN)),
+            mcp_no,
+            Unchanged,
         ),
         mix(
             "c: MCP store without stream",
             c,
-            Op::Mcp("memory_store", json!({"content": "mm"})),
-            true,
+            store_op("mm-c-store", None),
+            mcp_ok,
+            Stored("mm-c-store", OWN),
         ),
         mix(
             "c: MCP store naming its own stream",
             c,
-            Op::Mcp("memory_store", json!({"content": "mm", "stream": OWN})),
-            false,
+            store_op("mm-c-store-own", Some(OWN)),
+            mcp_no,
+            Unchanged,
         ),
     ]
 }
@@ -201,22 +249,44 @@ async fn mcp_session(app: &axum::Router) -> String {
     mcp_post(app, init, None).await.1.expect("session id")
 }
 
-/// Runs one case; returns whether it was allowed and the answer's text.
-async fn run_mix(app: &axum::Router, sid: &str, op: &Op) -> (bool, String) {
-    match op {
-        Op::Rest(route, uri, body) => {
+/// Runs one case; `Err` says how the answer differs from `want`.
+async fn run_mix(app: &axum::Router, sid: &str, op: &Op, want: Want) -> Result<(), String> {
+    match (op, want) {
+        (Op::Rest(route, uri, body), Want::Rest(code)) => {
             let (status, text) = send(app.clone(), request(route, uri, Some(body), None)).await;
-            let text = String::from_utf8_lossy(&text).to_string();
-            let refused = status == StatusCode::FORBIDDEN;
-            assert!(refused || status.is_success(), "{route}: {status} {text}");
-            (!refused, format!("{status} {text}"))
+            if status.as_u16() == code {
+                Ok(())
+            } else {
+                Err(format!(
+                    "expected {code}, got {status} {}",
+                    String::from_utf8_lossy(&text)
+                ))
+            }
         }
-        Op::Mcp(tool, args) => {
+        (Op::Mcp(tool, args), Want::Mcp(t)) => {
             let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                 "params": {"name": tool, "arguments": args}});
-            let (body, _) = mcp_post(app, call, Some(sid)).await;
-            (!gate_refused(&body["result"]), body.to_string())
+            check_tool(&mcp_post(app, call, Some(sid)).await.0, t)
         }
+        _ => Err("transport of the expectation does not match the operation".into()),
+    }
+}
+
+/// Whether the store shows `effect`; `before` is the keyspace before the call.
+fn effect_holds(state: &AppState, effect: Effect, before: &[(Vec<u8>, Vec<u8>)]) -> bool {
+    match effect {
+        Effect::Unchanged => before == stored_rows(state).as_slice(),
+        Effect::Deleted(id) => state
+            .store
+            .get_chunk(id)
+            .expect("get chunk")
+            .is_none_or(|c| c.deleted_at.is_some()),
+        Effect::Stored(content, stream) => state
+            .store
+            .get_all_chunks()
+            .expect("all chunks")
+            .iter()
+            .any(|c| c.stream == stream && c.content == content),
     }
 }
 
@@ -227,14 +297,10 @@ async fn mixed_memberships_are_decided_as_today() {
         let (app, state) = mix_app((c.caller)()).await;
         let sid = mcp_session(&app).await;
         let before = stored_rows(&state);
-        let (allowed, text) = run_mix(&app, &sid, &c.op).await;
-        if allowed != c.allowed {
-            failures.push(format!(
-                "{}: expected allowed={}, got {text}",
-                c.label, c.allowed
-            ));
-        } else if !allowed && before != stored_rows(&state) {
-            failures.push(format!("{}: refused but stored rows changed", c.label));
+        if let Err(why) = run_mix(&app, &sid, &c.op, c.want).await {
+            failures.push(format!("{}: {why}", c.label));
+        } else if !effect_holds(&state, c.effect, &before) {
+            failures.push(format!("{}: store does not show {:?}", c.label, c.effect));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -257,7 +323,10 @@ async fn stored_rows_cover_the_chunk_rows() {
 /// MCP `memory_profile` with `refresh` for every caller of the parent
 /// tables: no role gate refuses it today, and every caller reaches the
 /// regeneration, which fails here because the fixture has no model key.
-const PROFILE_REFRESH: [bool; N] = [true; N];
+const PROFILE_REFRESH: [T; N] = [T::AllowedButFails(NO_MODEL); N];
+
+/// The profile build's error when no model key is configured.
+const NO_MODEL: &str = "Profile generation failed: LLM provider not available";
 
 #[tokio::test]
 async fn memory_profile_refresh_is_not_role_gated_today() {
@@ -268,15 +337,8 @@ async fn memory_profile_refresh_is_not_role_gated_today() {
         let call = json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
             "params": {"name": "memory_profile", "arguments": {"refresh": true}}});
         let (body, _) = mcp_post(&app, call, Some(&sid)).await;
-        let result = &body["result"];
-        let is_error = result["isError"] == json!(true);
-        let text = result["content"][0]["text"].as_str().unwrap_or_default();
-        let regenerated = text.starts_with("Profile generation failed");
-        if gate_refused(result) || is_error != PROFILE_REFRESH[i] || !regenerated {
-            failures.push(format!(
-                "[{who}]: expected isError={}, got {body}",
-                PROFILE_REFRESH[i]
-            ));
+        if let Err(why) = check_tool(&body, PROFILE_REFRESH[i]) {
+            failures.push(format!("[{who}]: {why}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

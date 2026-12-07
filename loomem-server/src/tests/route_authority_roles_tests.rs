@@ -238,6 +238,7 @@ fn role_cases() -> Vec<RoleCase> {
             Some(json!({"dry_run": true})),
             admin_only(Ok(200)),
         ),
+        // Admin 400: the sample snapshot token is not a valid one.
         rc(
             "POST /v1/admin/backfill/encrypt-at-rest",
             "/v1/admin/backfill/encrypt-at-rest",
@@ -256,6 +257,7 @@ fn role_cases() -> Vec<RoleCase> {
             None,
             admin_only(Ok(200)),
         ),
+        // Admin 400: the repair needs at-rest encryption, off in the fixture.
         rc(
             "POST /v1/admin/repair/graph-entity-streams",
             "/v1/admin/repair/graph-entity-streams",
@@ -292,6 +294,7 @@ fn role_cases() -> Vec<RoleCase> {
             None,
             admin_only(JOB),
         ),
+        // Admin 409: dreaming is off in the fixture.
         rc(
             "POST /v1/dream/schedule/run",
             "/v1/dream/schedule/run",
@@ -322,6 +325,7 @@ fn role_cases() -> Vec<RoleCase> {
             None,
             admin_only(JOB),
         ),
+        // Admin 400: knowledge extraction is off in the fixture.
         rc(
             "POST /v1/reprocess-legacy",
             "/v1/reprocess-legacy",
@@ -394,6 +398,7 @@ fn role_cases() -> Vec<RoleCase> {
             None,
             all(200),
         ),
+        // 400 for everyone: the sample entity is not in the graph.
         rc(
             "GET /v1/graph/entity/{name}",
             "/v1/graph/entity/alpha",
@@ -636,56 +641,52 @@ async fn shared_scope_roles_on_every_route() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// ── MCP ──────────────────────────────────────────────────────────────────
+// ── MCP outcomes ─────────────────────────────────────────────────────────
 
-/// Whether the dispatcher's role gate refuses a tool for each caller.
+/// Expected outcome of one MCP tool call.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum G {
-    Pass,
-    Gate,
+pub(super) enum T {
+    /// A JSON-RPC result that is not an error (and not a rejected rating).
+    Allowed,
+    /// Past the role gate, the tool does not do its work for a reason
+    /// unrelated to authorization (a model, embedder or worker the fixture
+    /// lacks); the answer's text starts with this, error or not.
+    AllowedButFails(&'static str),
+    /// Refused by a check other than the role gate; the error's text starts
+    /// with this.
+    Denied(&'static str),
+    /// Refused by the dispatcher's role gate (`gate_tool`).
+    Refused,
 }
 
-/// One entry per tool of `tools/list`, in the order they are called (the
-/// delete last).
-const TOOL_ROLES: &[(&str, [G; N])] = {
-    use G::{Gate, Pass};
-    &[
-        ("memory_search", [Pass; N]),
-        ("memory_context", [Pass; N]),
-        ("memory_profile", [Pass; N]),
-        ("memory_status", [Pass; N]),
-        ("memory_stats", [Pass; N]),
-        ("memory_reflect", [Pass; N]),
-        ("memory_graph", [Pass; N]),
-        ("memory_namespaces", [Pass; N]),
-        ("memory_history", [Pass; N]),
-        ("memory_feedback", [Pass; N]),
-        ("memory_store", [Pass, Gate, Pass, Pass, Pass, Pass, Pass]),
-        ("memory_ingest", [Pass, Gate, Pass, Pass, Pass, Pass, Pass]),
-        (
-            "memory_associate",
-            [Pass, Gate, Pass, Pass, Pass, Pass, Pass],
-        ),
-        ("memory_dream", [Pass, Gate, Gate, Pass, Pass, Pass, Pass]),
-        ("memory_delete", [Pass, Gate, Gate, Pass, Pass, Pass, Pass]),
-    ]
-};
+/// Text of the dispatcher's role-gate refusals.
+const GATE_TEXTS: [&str; 2] = ["Read-only access", "Admin-only on shared scope"];
 
-fn role_tool_args(name: &str) -> Value {
-    match name {
-        "memory_store" | "memory_ingest" => json!({"content": "role tool write"}),
-        "memory_search" | "memory_context" | "memory_associate" => json!({"query": QUERY}),
-        "memory_graph" => json!({"entity": "alpha"}),
-        "memory_history" | "memory_delete" => json!({"chunk_id": OWN_ID}),
-        "memory_feedback" => json!({
-            "chunk_id": OWN_ID, "usefulness": 3, "harmful": false,
-            "justification": "j", "model_version": "m"
-        }),
-        _ => json!({}),
+/// Whether a `tools/call` response matches `want`; `Err` says why not.
+pub(super) fn check_tool(body: &Value, want: T) -> Result<(), String> {
+    if body.get("error").is_some() {
+        return Err(format!("JSON-RPC error {body}"));
+    }
+    let result = body
+        .get("result")
+        .ok_or_else(|| format!("no result {body}"))?;
+    let is_error = result["isError"] == json!(true);
+    let text = result["content"][0]["text"].as_str().unwrap_or_default();
+    let gated = is_error && GATE_TEXTS.iter().any(|g| text.starts_with(g));
+    let ok = match want {
+        T::Allowed => !is_error && !text.contains("\"accepted\": 0"),
+        T::AllowedButFails(reason) => !gated && text.starts_with(reason),
+        T::Denied(reason) => is_error && !gated && text.starts_with(reason),
+        T::Refused => gated,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("expected {want:?}, got {body}"))
     }
 }
 
-async fn mcp_post(
+pub(super) async fn mcp_post(
     app: &axum::Router,
     body: Value,
     session: Option<&str>,
@@ -711,52 +712,9 @@ async fn mcp_post(
     (serde_json::from_slice(&bytes).expect("json body"), sid)
 }
 
-/// The dispatcher's role-gate refusals (`gate_tool`).
-fn gate_refused(result: &Value) -> bool {
-    let text = result["content"][0]["text"].as_str().unwrap_or_default();
-    result["isError"] == json!(true)
-        && (text.starts_with("Read-only access") || text.starts_with("Admin-only on shared scope"))
-}
-
-#[tokio::test]
-async fn shared_scope_roles_on_every_mcp_tool() {
-    let mut failures = Vec::new();
-    for (i, who) in CALLERS.iter().enumerate() {
-        let (app, state) = roles_app(i).await;
-        let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                       "clientInfo": {"name": "roles-test", "version": "0"}}});
-        let (_, sid) = mcp_post(&app, init, None).await;
-        let sid = sid.expect("session id");
-        if i == 0 {
-            let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}});
-            let (body, _) = mcp_post(&app, list, Some(&sid)).await;
-            let listed: std::collections::BTreeSet<String> = body["result"]["tools"]
-                .as_array()
-                .expect("tools")
-                .iter()
-                .map(|t| t["name"].as_str().expect("name").to_string())
-                .collect();
-            let decided: std::collections::BTreeSet<String> =
-                TOOL_ROLES.iter().map(|(n, _)| n.to_string()).collect();
-            assert_eq!(listed, decided, "every MCP tool needs a role decision");
-        }
-        for (n, (name, expect)) in TOOL_ROLES.iter().enumerate() {
-            let before = stored_rows(&state);
-            let call = json!({"jsonrpc": "2.0", "id": 10 + n, "method": "tools/call",
-                "params": {"name": name, "arguments": role_tool_args(name)}});
-            let (body, _) = mcp_post(&app, call, Some(&sid)).await;
-            let refused = gate_refused(&body["result"]);
-            let want = expect[i];
-            if refused != (want == G::Gate) {
-                failures.push(format!("{name} [{who}]: expected {want:?}, got {body}"));
-            } else if refused && before != stored_rows(&state) {
-                failures.push(format!("{name} [{who}]: refused but stored rows changed"));
-            }
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
+// Every MCP tool for every caller.
+#[path = "route_authority_roles_mcp_tests.rs"]
+mod tools;
 
 // Callers with memberships of mixed scope or role, and `memory_profile`
 // with `refresh`.
