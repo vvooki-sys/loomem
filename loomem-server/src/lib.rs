@@ -32,6 +32,8 @@ mod test_fixture_files;
 #[cfg(test)]
 mod test_no_model_key;
 #[cfg(test)]
+mod test_process_diagnostics;
+#[cfg(test)]
 mod tests;
 
 use loomem_core::embedding_queue::EmbeddingQueue;
