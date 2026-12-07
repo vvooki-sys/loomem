@@ -267,20 +267,22 @@ fn newest_checkpoint(root: &Path) -> Result<String> {
         "encrypt_backfill requires a checkpoint of this generation or an explicit snapshot_token",
     )?;
     ensure!(
-        checkpoint_is_fresh(&name, &path),
+        checkpoint_is_fresh(&name, &path, crate::handlers::backfill_encrypt::utc_today()),
         "newest checkpoint {name} is older than 7 days; take a new one or pass snapshot_token"
     );
     Ok(name)
 }
 
-fn checkpoint_is_fresh(name: &str, path: &Path) -> bool {
+/// `today` is the current UTC date (`None` for a clock outside the calendar,
+/// which makes a dated checkpoint count as not fresh).
+fn checkpoint_is_fresh(name: &str, path: &Path, today: Option<loomem_core::timefmt::Ymd>) -> bool {
     const WINDOW: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
     let dated = name
         .strip_prefix("checkpoint-")
         .and_then(|rest| rest.get(..10))
         .and_then(loomem_core::timefmt::parse_ymd_dashed);
     match dated {
-        Some(date) => crate::handlers::backfill_encrypt::utc_today()
+        Some(date) => today
             .and_then(|today| loomem_core::timefmt::date_days_between(today, date))
             .is_some_and(|age_days| age_days <= 7),
         None => std::fs::metadata(path)
@@ -302,4 +304,37 @@ fn bounded(args: Option<&Value>, key: &str, default: u64, min: u64, max: u64) ->
         bail!("{key} out of range ({min}..={max})");
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod checkpoint_tests {
+    use super::checkpoint_is_fresh;
+    use std::path::Path;
+
+    /// A dated checkpoint is fresh up to seven days old, inclusive.
+    #[test]
+    fn dated_checkpoint_is_fresh_for_seven_days() {
+        let path = Path::new("unused-for-dated-names");
+        let today = Some((2026, 6, 10));
+        assert!(checkpoint_is_fresh(
+            "checkpoint-2026-06-10-120000",
+            path,
+            today
+        ));
+        assert!(checkpoint_is_fresh(
+            "checkpoint-2026-06-03-120000",
+            path,
+            today
+        ));
+        assert!(!checkpoint_is_fresh(
+            "checkpoint-2026-06-02-120000",
+            path,
+            today
+        ));
+        assert!(!checkpoint_is_fresh(
+            "checkpoint-2026-06-03-120000",
+            path,
+            None
+        ));
+    }
 }

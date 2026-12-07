@@ -197,13 +197,17 @@ pub fn today() -> String {
     instant_day(secs, nanos).unwrap_or_default()
 }
 
-/// Unix milliseconds now: whole seconds times 1000 plus the millisecond of
-/// the second (the value `Utc::now().timestamp_millis()` read).
+/// Unix milliseconds now, as [`instant_millis`] (the value
+/// `Utc::now().timestamp_millis()` read). A clock outside the calendar
+/// range has no instant; it gets the same formula with saturating
+/// arithmetic.
 #[must_use]
 pub fn now_millis() -> i64 {
     let (secs, nanos) = now();
-    secs.saturating_mul(1000)
-        .saturating_add(i64::from(nanos / 1_000_000))
+    instant_millis(secs, nanos).unwrap_or_else(|| {
+        secs.saturating_mul(1000)
+            .saturating_add(i64::from(nanos / 1_000_000))
+    })
 }
 
 /// Today's UTC date as `%Y%m%d`.

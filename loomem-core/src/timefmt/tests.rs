@@ -551,6 +551,17 @@ fn date_min_is_the_first_supported_day() {
     assert_eq!(date_pred(DATE_MIN), None);
 }
 
+/// Before the epoch the millisecond is counted forward from the second, as
+/// `timestamp_millis` did: values recorded from chrono 0.4.45.
+#[test]
+fn instant_millis_floors_before_the_epoch() {
+    assert_eq!(instant_millis(-1, 1), Some(-1000));
+    assert_eq!(instant_millis(-1, 999_999), Some(-1000));
+    assert_eq!(instant_millis(-1, 1_000_000), Some(-999));
+    assert_eq!(instant_millis(-1, 999_999_999), Some(-1));
+    assert_eq!(instant_millis(-2, 500_000_000), Some(-1500));
+}
+
 /// Shape only: the helpers read the wall clock, so their values are not pinned.
 #[test]
 fn clock_helpers_use_the_pinned_formats() {
