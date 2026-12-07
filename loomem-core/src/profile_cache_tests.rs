@@ -52,10 +52,16 @@ async fn a_future_cached_profile_is_returned_without_overflow() {
     let path = profile_cache_path(dir.path(), "s");
     std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
     std::fs::write(&path, serde_json::to_vec(&cached).expect("json")).expect("write");
+    // Even if the cache read regresses, the fallback generation must not
+    // reach a real model key.
+    let llm = LlmConfig {
+        api_key_env: "LOOMEM_TEST_NO_MODEL_KEY".to_string(),
+        ..LlmConfig::default()
+    };
 
     let profile = get_or_generate_profile(
         &Client::new(),
-        &LlmConfig::default(),
+        &llm,
         &ProfileConfig::default(),
         &store,
         "s",
