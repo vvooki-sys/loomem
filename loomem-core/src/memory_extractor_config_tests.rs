@@ -89,8 +89,10 @@ fn build_prompt_no_topics_is_byte_identical() {
 #[test]
 fn build_prompt_empty_topics_is_byte_identical() {
     let date = "2026-06-11";
-    let mut config = KnowledgeExtractionConfig::default();
-    config.topics = Some(vec![]);
+    let config = KnowledgeExtractionConfig {
+        topics: Some(vec![]),
+        ..KnowledgeExtractionConfig::default()
+    };
     assert_eq!(
         build_extraction_prompt(&config, date),
         prefix_untrusted_notice(

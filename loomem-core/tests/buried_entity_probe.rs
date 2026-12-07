@@ -1100,7 +1100,7 @@ fn cosine_f32(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-fn print_quantiles(label: &str, xs: &mut Vec<f64>) {
+fn print_quantiles(label: &str, xs: &mut [f64]) {
     if xs.is_empty() {
         println!("{label}: (empty)");
         return;

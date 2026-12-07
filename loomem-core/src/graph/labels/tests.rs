@@ -461,7 +461,7 @@ fn dictionary_metadata_does_not_mark_model_completion_and_index_rejects_obsolete
         auto_rebuild_on_drift: false,
     };
     let mut index =
-        crate::tantivy_index::TantivyIndex::open(&temp.path().join("index"), &config).unwrap();
+        crate::tantivy_index::TantivyIndex::open(temp.path().join("index"), &config).unwrap();
     graph
         .reindex_extraction_if_current(&target, &mut index)
         .unwrap();
@@ -496,7 +496,7 @@ fn legacy_explicit_event_date_survives_reindex_instead_of_becoming_recorded_time
         auto_rebuild_on_drift: false,
     };
     let mut index =
-        crate::tantivy_index::TantivyIndex::open(&temp.path().join("legacy-index"), &config)
+        crate::tantivy_index::TantivyIndex::open(temp.path().join("legacy-index"), &config)
             .unwrap();
     graph
         .reindex_extraction_if_current(&target, &mut index)

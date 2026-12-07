@@ -178,7 +178,7 @@ async fn reader_context_count_is_process_wide_and_tracks_failed_reopen() {
     // The externally held DB prevents replacement after the old reader was
     // closed. Count must describe actual open runtimes even on error.
     let occupied = root.path().join("engine/a/occupied/rocksdb");
-    let config = loomem_core::Config::load(&root.path().join("config.toml"))
+    let config = loomem_core::Config::load(root.path().join("config.toml"))
         .expect("load fixture RocksDB configuration");
     let db = loomem_core::RocksDbStore::open(&occupied, &config.storage.rocksdb);
     if let Ok(_held_db) = db {

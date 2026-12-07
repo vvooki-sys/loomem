@@ -548,7 +548,7 @@ fn merge_skips_soft_deleted_neighbours_and_seeds() {
 #[test]
 fn config_defaults_when_keys_are_missing() {
     let empty: StateFollowupConfig = toml::from_str("").unwrap();
-    assert_eq!(empty.enabled, false);
+    assert!(!empty.enabled);
     assert_eq!(empty.max_seeds, 3);
     assert_eq!(empty.hits_per_seed, 60);
     assert_eq!(empty.fact_types, [FactType::ProjectState, FactType::Event]);

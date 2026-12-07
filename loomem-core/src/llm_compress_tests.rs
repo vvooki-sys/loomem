@@ -7,9 +7,11 @@ use super::*;
 const TEXT: &str = "One fact. Two facts. Three facts. Four facts. Five facts.";
 
 fn mock_config(base_url: String, fallback_to_regex: bool) -> LlmConfig {
-    let mut cfg = LlmConfig::default();
-    cfg.provider = "mock".to_string();
-    cfg.fallback_to_regex = fallback_to_regex;
+    let mut cfg = LlmConfig {
+        provider: "mock".to_string(),
+        fallback_to_regex,
+        ..LlmConfig::default()
+    };
     cfg.providers.insert(
         "mock".to_string(),
         LlmProviderConfig {

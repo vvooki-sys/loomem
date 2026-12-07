@@ -72,15 +72,16 @@ pub(super) fn default_config() -> loomem_core::Config {
     crate::tests::make_test_app().1.config.clone()
 }
 
-/// Seed the corpus into `state` and run it through `filter_with_trace`.
-/// Returns the kept ids, the rejections and `dedup_removed`.
-pub(super) fn run(
-    state: &Arc<AppState>,
-) -> (
+/// Kept ids, `(id, stage, reason)` rejections and `dedup_removed`.
+pub(super) type Outcome = (
     Vec<String>,
     Vec<(String, &'static str, RejectionReason)>,
     usize,
-) {
+);
+
+/// Seed the corpus into `state` and run it through `filter_with_trace`.
+/// Returns the kept ids, the rejections and `dedup_removed`.
+pub(super) fn run(state: &Arc<AppState>) -> Outcome {
     let payload: SearchRequest = serde_json::from_value(json!({
         "query": "q", "trace": true, "top_k": 50, "stream": "test", "dry_run": true
     }))

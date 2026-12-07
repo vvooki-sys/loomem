@@ -98,8 +98,11 @@ mod tests {
         (actual - expected).abs() < 1e-12
     }
 
+    /// `(name, event timestamp, range)` of one branch of [`multiplier`].
+    type Case = (&'static str, Option<i64>, Option<(i64, i64)>);
+
     /// Every branch of [`multiplier`] for one weight.
-    fn cases() -> Vec<(&'static str, Option<i64>, Option<(i64, i64)>)> {
+    fn cases() -> Vec<Case> {
         let (start, end) = Y2024;
         vec![
             ("no event", None, Some(Y2024)),
