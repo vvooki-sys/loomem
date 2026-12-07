@@ -1,14 +1,16 @@
-//! Shared-scope role rules of the protected surface, for five callers on
-//! their own stream: a private-scope Writer, a shared-scope Reader, Writer
-//! and Admin-role caller (all three without the admin flag), and an admin
-//! (the context the stock server gives every caller).
+//! Shared-scope role rules of the protected surface, for seven callers on
+//! their own stream: a private-scope Writer, Reader and Admin-role caller, a
+//! shared-scope Reader, Writer and Admin-role caller (none of these six with
+//! the admin flag), and an admin (the context the stock server gives every
+//! caller).
 //!
 //! On a shared-scope key, writing needs a role that can write and deleting
 //! needs the Admin role; a private-scope key is not limited by role (the
 //! rules of `UserRole`, `POST /v1/store` and the MCP dispatcher). Every
 //! protected route and every MCP tool needs an explicit expectation for each
-//! of the five callers, and a refused request must leave every stored chunk
-//! as it was.
+//! of the callers, and a refused request must leave every stored row (the
+//! whole keyspace) as it was. Callers with memberships of mixed scope or
+//! role are pinned in the child module `memberships`.
 //!
 //! Requests name the caller's own stream and own chunks, so the role rule is
 //! the only thing that can refuse them. Routes that start process-wide
@@ -22,13 +24,20 @@
 
 use super::*;
 
-/// The five callers, in the column order of the tables below.
-const CALLERS: [&str; 5] = [
+/// Number of callers, i.e. columns of the tables below.
+const N: usize = 7;
+
+/// The callers, in the column order of the tables below. The two
+/// private-scope callers added last must get the same answers as the
+/// private-scope Writer: a private-scope key is not limited by role.
+const CALLERS: [&str; N] = [
     "private Writer",
     "shared Reader",
     "shared Writer",
     "shared Admin-role (no admin flag)",
     "admin",
+    "private Reader",
+    "private Admin-role (no admin flag)",
 ];
 
 fn caller(i: usize) -> AuthContext {
@@ -37,6 +46,8 @@ fn caller(i: usize) -> AuthContext {
         1 => ctx(OWN, UserRole::Reader, KeyScope::Shared, &[]),
         2 => ctx(OWN, UserRole::Writer, KeyScope::Shared, &[]),
         3 => ctx(OWN, UserRole::Admin, KeyScope::Shared, &[]),
+        5 => ctx(OWN, UserRole::Reader, KeyScope::Private, &[]),
+        6 => ctx(OWN, UserRole::Admin, KeyScope::Private, &[]),
         _ => AuthContext::single_stream(
             DEFAULT_STREAM_ID,
             UserRole::Admin,
@@ -53,7 +64,7 @@ enum R {
     /// Served with this status.
     Ok(u16),
     /// Refused with this status (and this message, when not empty); no
-    /// stored chunk changes.
+    /// stored row changes.
     No(u16, &'static str),
     /// Not sent, for the reason given.
     Skip(&'static str),
@@ -67,10 +78,10 @@ struct RoleCase {
     route: &'static str,
     uri: String,
     body: Option<Value>,
-    expect: [R; 5],
+    expect: [R; N],
 }
 
-fn rc(route: &'static str, uri: &str, body: Option<Value>, expect: [R; 5]) -> RoleCase {
+fn rc(route: &'static str, uri: &str, body: Option<Value>, expect: [R; N]) -> RoleCase {
     RoleCase {
         route,
         uri: uri.to_string(),
@@ -81,12 +92,12 @@ fn rc(route: &'static str, uri: &str, body: Option<Value>, expect: [R; 5]) -> Ro
 
 /// Admin-only for every caller without the admin flag; `admin` for the
 /// admin.
-fn admin_only(admin: R) -> [R; 5] {
+fn admin_only(admin: R) -> [R; N] {
     let no = R::No(403, ADMIN);
-    [no, no, no, no, admin]
+    [no, no, no, no, admin, no, no]
 }
 
-const PUBLIC: [R; 5] = [R::Skip("public route"); 5];
+const PUBLIC: [R; N] = [R::Skip("public route"); N];
 const JOB: R = R::Skip("process-wide background job; admin status pinned elsewhere");
 
 /// One entry per line of `snapshots/default_routes.txt`, in the order they
@@ -94,11 +105,14 @@ const JOB: R = R::Skip("process-wide background job; admin status pinned elsewhe
 // §complexity carve-out: declarative table, CC=1
 fn role_cases() -> Vec<RoleCase> {
     use R::{No, Ok};
-    let all = |s| [Ok(s); 5];
+    let all = |s| [Ok(s); N];
     // A shared-scope Reader may not write.
-    let write = |s| [Ok(s), No(403, WRITE), Ok(s), Ok(s), Ok(s)];
+    let write = |s| [Ok(s), No(403, WRITE), Ok(s), Ok(s), Ok(s), Ok(s), Ok(s)];
     // A shared-scope key needs the Admin role.
-    let admin_role = |s| [Ok(s), No(403, DELETE), No(403, DELETE), Ok(s), Ok(s)];
+    let admin_role = |s| {
+        let no = No(403, DELETE);
+        [Ok(s), no, no, Ok(s), Ok(s), Ok(s), Ok(s)]
+    };
     let o = OWN;
     let id = OWN_ID;
     vec![
@@ -364,7 +378,15 @@ fn role_cases() -> Vec<RoleCase> {
             "GET /v1/co_occur",
             &format!("/v1/co_occur?chunk_id={id}"),
             None,
-            [Ok(200), Ok(200), Ok(200), Ok(200), Ok(404)],
+            [
+                Ok(200),
+                Ok(200),
+                Ok(200),
+                Ok(200),
+                Ok(404),
+                Ok(200),
+                Ok(200),
+            ],
         ),
         rc(
             "GET /v1/dream/discoveries",
@@ -534,11 +556,12 @@ fn role_cases() -> Vec<RoleCase> {
     ]
 }
 
-/// Every stored chunk row, to show a refused request changed nothing.
-fn chunk_rows(state: &AppState) -> Vec<(Vec<u8>, Vec<u8>)> {
+/// Every stored row (the whole keyspace, not only chunk rows), to show a
+/// refused request changed nothing.
+fn stored_rows(state: &AppState) -> Vec<(Vec<u8>, Vec<u8>)> {
     state
         .store
-        .prefix_scan(b"chunk:")
+        .prefix_scan(b"")
         .map(|(k, v)| (k.to_vec(), v.to_vec()))
         .collect()
 }
@@ -571,15 +594,15 @@ async fn check_role_case(
         );
         return None;
     }
-    let before = chunk_rows(state);
+    let before = stored_rows(state);
     let (status, text) = send(app.clone(), request(c.route, &c.uri, c.body.as_ref(), None)).await;
     let text = String::from_utf8_lossy(&text);
     let label = format!("{} [{who}]", c.route);
     match expect {
         R::Ok(code) if status.as_u16() == code => None,
         R::No(code, msg) if status.as_u16() == code && text.contains(msg) => (before
-            != chunk_rows(state))
-        .then(|| format!("{label}: refused but stored chunks changed")),
+            != stored_rows(state))
+        .then(|| format!("{label}: refused but stored rows changed")),
         R::Skip(_) => None,
         _ => Some(format!("{label}: expected {expect:?}, got {status} {text}")),
     }
@@ -624,24 +647,27 @@ enum G {
 
 /// One entry per tool of `tools/list`, in the order they are called (the
 /// delete last).
-const TOOL_ROLES: &[(&str, [G; 5])] = {
+const TOOL_ROLES: &[(&str, [G; N])] = {
     use G::{Gate, Pass};
     &[
-        ("memory_search", [Pass; 5]),
-        ("memory_context", [Pass; 5]),
-        ("memory_profile", [Pass; 5]),
-        ("memory_status", [Pass; 5]),
-        ("memory_stats", [Pass; 5]),
-        ("memory_reflect", [Pass; 5]),
-        ("memory_graph", [Pass; 5]),
-        ("memory_namespaces", [Pass; 5]),
-        ("memory_history", [Pass; 5]),
-        ("memory_feedback", [Pass; 5]),
-        ("memory_store", [Pass, Gate, Pass, Pass, Pass]),
-        ("memory_ingest", [Pass, Gate, Pass, Pass, Pass]),
-        ("memory_associate", [Pass, Gate, Pass, Pass, Pass]),
-        ("memory_dream", [Pass, Gate, Gate, Pass, Pass]),
-        ("memory_delete", [Pass, Gate, Gate, Pass, Pass]),
+        ("memory_search", [Pass; N]),
+        ("memory_context", [Pass; N]),
+        ("memory_profile", [Pass; N]),
+        ("memory_status", [Pass; N]),
+        ("memory_stats", [Pass; N]),
+        ("memory_reflect", [Pass; N]),
+        ("memory_graph", [Pass; N]),
+        ("memory_namespaces", [Pass; N]),
+        ("memory_history", [Pass; N]),
+        ("memory_feedback", [Pass; N]),
+        ("memory_store", [Pass, Gate, Pass, Pass, Pass, Pass, Pass]),
+        ("memory_ingest", [Pass, Gate, Pass, Pass, Pass, Pass, Pass]),
+        (
+            "memory_associate",
+            [Pass, Gate, Pass, Pass, Pass, Pass, Pass],
+        ),
+        ("memory_dream", [Pass, Gate, Gate, Pass, Pass, Pass, Pass]),
+        ("memory_delete", [Pass, Gate, Gate, Pass, Pass, Pass, Pass]),
     ]
 };
 
@@ -716,7 +742,7 @@ async fn shared_scope_roles_on_every_mcp_tool() {
             assert_eq!(listed, decided, "every MCP tool needs a role decision");
         }
         for (n, (name, expect)) in TOOL_ROLES.iter().enumerate() {
-            let before = chunk_rows(&state);
+            let before = stored_rows(&state);
             let call = json!({"jsonrpc": "2.0", "id": 10 + n, "method": "tools/call",
                 "params": {"name": name, "arguments": role_tool_args(name)}});
             let (body, _) = mcp_post(&app, call, Some(&sid)).await;
@@ -724,10 +750,15 @@ async fn shared_scope_roles_on_every_mcp_tool() {
             let want = expect[i];
             if refused != (want == G::Gate) {
                 failures.push(format!("{name} [{who}]: expected {want:?}, got {body}"));
-            } else if refused && before != chunk_rows(&state) {
-                failures.push(format!("{name} [{who}]: refused but stored chunks changed"));
+            } else if refused && before != stored_rows(&state) {
+                failures.push(format!("{name} [{who}]: refused but stored rows changed"));
             }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+// Callers with memberships of mixed scope or role, and `memory_profile`
+// with `refresh`.
+#[path = "route_authority_memberships_tests.rs"]
+mod memberships;

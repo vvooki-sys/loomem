@@ -194,23 +194,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A new test drives a non-admin caller over every protected route and
     every MCP tool, over an index that holds other streams' chunks, and
     fails for a route added without an authority decision.
-- The shared-scope role rules now hold on every protected route. A caller
-  on a shared-scope key needs a role that can write to write, and the Admin
-  role to delete; a private-scope key is not limited by role. Four routes
-  lacked their rule: `PUT /api/memories/{id}` (now the write rule of
-  `/v1/store`), `POST /v1/purge-namespace` and
-  `POST /api/namespace/{ns}/purge` (now the Admin-role rule of
-  `/v1/purge/{id}`), and `POST /v1/associate` (now the write rule MCP
-  `memory_associate` already applies). A refusal answers 403 with the
-  message of the route the rule comes from. The stock server's caller is an
-  Admin, so none of its responses change. Left as they are, because neither
-  the role model nor MCP settles them: `POST /v1/feedback` and MCP
-  `memory_feedback` (ratings), `POST /v1/stats/feedback` (usage
-  bookkeeping), `POST /v1/dream/trigger` (derived associations) and MCP
-  `memory_profile` with `refresh` (a derived profile). A new test drives a
-  private-scope Writer, a shared-scope Reader, Writer and Admin-role caller
-  and an admin over every protected route and every MCP tool, and checks
-  that a refused request leaves every stored chunk as it was.
+- The shared-scope role rules now hold on every write and delete route and
+  MCP tool whose rule follows from existing code. A caller on a
+  shared-scope key needs a role that can write to write, and the Admin role
+  to delete; a private-scope key is not limited by role. Four routes lacked
+  their rule: `PUT /api/memories/{id}` (now the write rule of `/v1/store`),
+  `POST /v1/purge-namespace` and `POST /api/namespace/{ns}/purge` (now the
+  Admin-role rule of `/v1/purge/{id}`), and `POST /v1/associate` (now the
+  write rule MCP `memory_associate` already applies). A refusal answers 403
+  with the message of the route the rule comes from. The stock server's
+  caller is an Admin, so none of its responses change. One side effect for
+  other callers: a shared-scope Reader now gets 403 on `POST /v1/associate`
+  whether or not the associator is enabled; with it disabled, it used to get
+  200 with an empty list.
+  - Left as they are, because neither the role model nor MCP settles them:
+    - `GET /v1/advisory` records a decay-history entry whenever it computes
+      a decay adjustment, and with `refresh` rewrites the stream's cached
+      advisories, which `POST /v1/search` shows to every holder of the
+      stream.
+    - `POST /v1/search` raises the importance of its top three results
+      (+0.1, capped at 1.5, at most once per chunk per day) and, with the
+      shipped `config.toml`, resets their score and counts their access, for
+      any role, a shared-scope Reader included: the one way a Reader shifts
+      shared ranking, bounded by design. MCP `memory_search` and
+      `memory_context` have none of these side effects.
+    - `PUT /api/memories/{id}` lets a shared-scope Writer overwrite content
+      in place with no earlier version kept, where MCP `memory_store` with
+      `supersedes` keeps it.
+    - Ratings (`POST /v1/feedback`, MCP `memory_feedback`) rewrite a chunk's
+      rating tally for any role. Nothing reads the tally for ranking today;
+      if it ever feeds ranking or decay, ratings need the write rule in REST
+      and MCP.
+    - `POST /v1/stats/feedback` (usage records and the stream's MRR),
+      `POST /v1/dream/trigger` (latent associations), MCP `memory_profile`
+      with `refresh` (regenerates the profile or manifest with a model call;
+      an ordinary `memory_profile` call and `POST /v1/context-pack`
+      regenerate it too when the cached one is missing, expired or marked
+      stale by a write), and `DELETE /mcp`.
+    - Where the role comes from: REST uses the caller's global role and
+      primary stream; MCP uses the membership role when a call names a
+      `stream` and the global role otherwise, so a caller whose global role
+      and membership role on its own stream differ is decided differently
+      by the two.
+  - A new test drives seven callers (a private-scope and a shared-scope
+    Reader, Writer and Admin-role caller, and an admin) over every protected
+    route and every MCP tool, plus callers with memberships of mixed scope or
+    role, and checks that a refused request leaves the whole stored keyspace
+    as it was.
 
 ## [0.6.0] - 2026-12-01
 
