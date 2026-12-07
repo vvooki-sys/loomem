@@ -595,7 +595,10 @@ async fn shared_scope_roles_are_enforced() {
     .await;
     let text = String::from_utf8_lossy(&text);
     assert_eq!(status, StatusCode::FORBIDDEN, "{text}");
-    assert!(text.contains("memory_dream requires Admin"), "{text}");
+    assert!(
+        text.contains("shared scope: dream requires Admin"),
+        "{text}"
+    );
 }
 
 /// A malformed stream id stays an input error (400), not an authority one.

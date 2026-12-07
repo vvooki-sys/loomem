@@ -286,7 +286,7 @@ pub async fn memory_chain_handler(
     // foreign id costs one read, not a chain traversal (same rule as the MCP
     // memory_history tool). An unreadable chunk has no known owner and is
     // refused too.
-    if !super::owns_or_missing(&state, &auth, &chunk_id) {
+    if super::check_chunk_owner(&state, &auth, &chunk_id).is_err() {
         return Err(AppError::Forbidden("access denied".into()));
     }
 

@@ -272,8 +272,9 @@ pub async fn delete_handler(
 
     // Validate chunk ownership — users can only delete their own chunks
     // (a chunk that cannot be read has no known owner and is refused too).
-    if !super::owns_or_missing(&state, &auth, &payload.id) {
-        tracing::warn!(target: "audit", "DELETE denied: user={} chunk={} (another stream or unreadable)", log_id_prefix(user), payload.id);
+    if let Err(owner) = super::check_chunk_owner(&state, &auth, &payload.id) {
+        let owner = owner.as_deref().unwrap_or("<unreadable>");
+        tracing::warn!(target: "audit", "DELETE denied: user={} chunk={} owned_by={}", log_id_prefix(user), payload.id, owner);
         return Err(AppError::BadRequest(
             "Access denied: chunk belongs to another stream".into(),
         ));
@@ -416,7 +417,7 @@ pub async fn api_delete_memory_handler(
     }
 
     // Validate chunk ownership (an unreadable chunk has no known owner).
-    if !super::owns_or_missing(&state, &auth, &id) {
+    if super::check_chunk_owner(&state, &auth, &id).is_err() {
         return Err((
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({"error": "access denied"})),
@@ -2045,7 +2046,7 @@ pub async fn dream_handler(
     // Shared-scope dream is Admin-only, as for MCP `memory_dream`.
     if auth.scope == crate::auth::KeyScope::Shared && !auth.role.can_dream_shared() {
         return Err(AppError::Forbidden(
-            "Admin-only on shared scope: memory_dream requires Admin.".into(),
+            "Admin-only on shared scope: dream requires Admin.".into(),
         ));
     }
     if !state.config.dream.enabled {

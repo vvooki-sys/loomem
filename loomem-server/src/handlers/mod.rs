@@ -115,22 +115,23 @@ pub(crate) fn ensure_stream_access(
 }
 
 /// Ownership rule of the by-id delete and read routes for a non-admin
-/// caller: true when chunk `id` is in the caller's own stream or does not
-/// exist; false when it is in another stream or cannot be read (its owner
-/// is then unknown). Admins are not checked, so their answers stay as they
-/// were.
-pub(crate) fn owns_or_missing(
+/// caller: `Ok` when chunk `id` is in the caller's own stream or does not
+/// exist; `Err(Some(owner))` when it is in another stream, `Err(None)` when
+/// it cannot be read (its owner is then unknown). Admins are not checked
+/// (no store read), so their answers stay as they were.
+pub(crate) fn check_chunk_owner(
     state: &crate::AppState,
     auth: &crate::auth::AuthContext,
     id: &str,
-) -> bool {
+) -> Result<(), Option<String>> {
     if auth.is_admin {
-        return true;
+        return Ok(());
     }
     match state.store.get_chunk(id) {
-        Ok(Some(chunk)) => chunk.stream == auth.stream_id,
-        Ok(None) => true,
-        Err(_) => false,
+        Ok(Some(chunk)) if chunk.stream == auth.stream_id => Ok(()),
+        Ok(Some(chunk)) => Err(Some(chunk.stream)),
+        Ok(None) => Ok(()),
+        Err(_) => Err(None),
     }
 }
 
