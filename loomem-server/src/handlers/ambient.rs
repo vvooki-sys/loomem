@@ -611,7 +611,8 @@ mod tests {
     #[tokio::test]
     async fn cached_response_respects_marker_suppression_toggle() {
         let (_router, state) = crate::tests::make_test_app();
-        let auth = user_auth("__user_42__");
+        // Admin: only an admin reads and seeds the response cache.
+        let auth = admin_auth();
         let mut payload = AmbientRequest {
             user_id: "u_42".to_string(),
             scope: "__user_42__".to_string(),

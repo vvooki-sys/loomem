@@ -476,6 +476,39 @@ async fn ambient_cache_is_not_shared_with_a_non_admin_caller() {
     );
 }
 
+/// A non-admin request never seeds the ambient cache: an admin sending the
+/// same request afterwards gets its own, unfiltered answer, not the
+/// membership-filtered one the non-admin computed.
+#[tokio::test]
+async fn ambient_cache_is_not_seeded_by_a_non_admin_caller() {
+    let (app, admin, _) = app_for(non_admin_ctx()).await;
+    let body = json!({"user_id": "u", "scope": OWN, "hint": QUERY});
+    let (status, text) = send(
+        app,
+        request("POST /v1/ambient", "/v1/ambient", Some(&body), None),
+    )
+    .await;
+    let text = String::from_utf8_lossy(&text);
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(!text.contains(FOREIGN_MARKER), "{text}");
+    let (status, text) = send(
+        admin,
+        request(
+            "POST /v1/ambient",
+            "/v1/ambient",
+            Some(&body),
+            Some("admin-token"),
+        ),
+    )
+    .await;
+    let text = String::from_utf8_lossy(&text);
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(
+        text.contains(FOREIGN_MARKER),
+        "admin was served what the non-admin request left in the cache: {text}"
+    );
+}
+
 /// A caller that does hold a membership on the shared stream is served it.
 #[tokio::test]
 async fn shared_member_is_served_the_shared_stream() {
@@ -747,3 +780,7 @@ async fn admin_statuses_unchanged_on_guarded_routes() {
 // under the file-size limit.
 #[path = "route_authority_mcp_tests.rs"]
 mod mcp;
+
+// By-id routes over a row the store cannot decode.
+#[path = "route_authority_unreadable_tests.rs"]
+mod unreadable;
