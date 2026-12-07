@@ -22,6 +22,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// A calendar date as `(year, month, day)`.
 pub type Ymd = (i32, u32, u32);
 
+/// An instant as `(unix secs, nanos)`; nanos `>= 1_000_000_000` mark a leap second.
+/// Day arithmetic on it goes through [`instant_minus_days`], which carries a
+/// leap second into the next second as the previous implementation did.
+pub type UnixInstant = (i64, u32);
+
 /// The earliest supported calendar date.
 pub const DATE_MIN: Ymd = (civil::MIN_YEAR, 1, 1);
 

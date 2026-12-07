@@ -41,7 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a negative year ("24316 months ago"), which used to panic in debug builds
   and resolve to no date in release builds, now gives that proleptic date.
   Four public functions now take primitive values:
-  `search::operation::plan` takes the reference time in unix seconds,
+  `search::operation::plan` takes the reference time as
+  `timefmt::UnixInstant` (unix seconds and nanoseconds, a leap second as
+  nanoseconds of one billion or more, so a reference such as
+  `23:59:60Z` selects the same days as before),
   `HybridSearchEngine::with_fixed_time` (feature `evaluation`) takes unix
   seconds, and `event_date::extract_event_date` and
   `date_resolver::resolve_date` use `timefmt::Ymd` dates.

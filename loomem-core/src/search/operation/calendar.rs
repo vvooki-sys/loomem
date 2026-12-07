@@ -28,14 +28,17 @@ pub fn has_date_window_marker(query: &str) -> bool {
         .is_none_or(|pattern| pattern.is_match(query))
 }
 
-/// `reference` is in unix seconds.
-pub(super) fn last_month_interval(query: &str, reference: i64) -> Option<HalfOpenInterval> {
+/// A leap second in `reference` belongs to the day it ends.
+pub(super) fn last_month_interval(
+    query: &str,
+    reference: timefmt::UnixInstant,
+) -> Option<HalfOpenInterval> {
     let mut markers = DATE_WINDOW_REGEX.as_ref()?.find_iter(query);
     let marker = markers.next()?.as_str().to_lowercase();
     (markers.next().is_none() && matches!(marker.as_str(), "last month" | "ostatni miesiąc"))
         .then_some(())?;
-    let end_date =
-        timefmt::instant_date(reference, 0).and_then(|date| timefmt::date_with_day(date, 1))?;
+    let end_date = timefmt::instant_date(reference.0, reference.1)
+        .and_then(|d| timefmt::date_with_day(d, 1))?;
     let start_date = timefmt::date_with_day(timefmt::date_pred(end_date)?, 1)?;
     let end = timefmt::date_at_hms_unix(end_date, 0, 0, 0)?;
     Some(HalfOpenInterval {

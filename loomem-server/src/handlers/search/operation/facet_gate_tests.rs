@@ -11,7 +11,7 @@ fn prepared(query: &str, policy: OperationPolicy, anchor: Option<&str>) -> Prepa
         policy,
         plan: loomem_core::search::plan_operation(
             query,
-            reference_time.map(|time| time.timestamp()),
+            reference_time.map(|time| (time.timestamp(), time.timestamp_subsec_nanos())),
             policy,
         ),
         reference_time,

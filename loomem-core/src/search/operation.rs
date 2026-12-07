@@ -1,4 +1,5 @@
 //! Deterministic, bounded operation facets for opt-in search experiments.
+use crate::timefmt::UnixInstant;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -172,7 +173,11 @@ impl OperationPlan {
     }
 }
 
-pub fn plan(query: &str, reference_time: Option<i64>, policy: OperationPolicy) -> OperationPlan {
+pub fn plan(
+    query: &str,
+    reference_time: Option<UnixInstant>,
+    policy: OperationPolicy,
+) -> OperationPlan {
     if policy.is_e2() {
         return plan_e2(query, reference_time, policy);
     }
@@ -231,7 +236,11 @@ pub fn plan(query: &str, reference_time: Option<i64>, policy: OperationPolicy) -
     OperationPlan::plain()
 }
 
-fn plan_e2(query: &str, reference_time: Option<i64>, policy: OperationPolicy) -> OperationPlan {
+fn plan_e2(
+    query: &str,
+    reference_time: Option<UnixInstant>,
+    policy: OperationPolicy,
+) -> OperationPlan {
     if query.trim().is_empty() || query.len() > MAX_QUERY_BYTES {
         return OperationPlan::plain();
     }
@@ -460,8 +469,7 @@ fn requested_count(query: &str) -> Option<u8> {
         .and_then(|value| value.as_str().parse().ok())
 }
 
-/// `reference` is in unix seconds.
-fn relative_interval(query: &str, reference: i64) -> Option<(i64, i64)> {
+fn relative_interval(query: &str, (secs, nanos): UnixInstant) -> Option<(i64, i64)> {
     let pattern = relative_regex()?;
     if pattern.captures_iter(query).count() != 1 {
         return None;
@@ -472,8 +480,7 @@ fn relative_interval(query: &str, reference: i64) -> Option<(i64, i64)> {
         return None;
     }
     let days = relative_days(amount, &unit)?;
-    let (target, _) = crate::timefmt::instant_minus_days(reference, 0, days)?;
-    day_interval(target)
+    day_interval(crate::timefmt::instant_minus_days(secs, nanos, days)?)
 }
 
 fn relative_values(captures: &regex::Captures<'_>) -> Option<(i64, String)> {
@@ -492,11 +499,10 @@ fn relative_days(amount: i64, unit: &str) -> Option<i64> {
     amount.checked_mul(multiplier)
 }
 
-fn day_interval(target: i64) -> Option<(i64, i64)> {
-    let date = crate::timefmt::instant_date(target, 0)?;
-    let start = crate::timefmt::date_at_hms_unix(date, 0, 0, 0)?;
-    let end = crate::timefmt::date_at_hms_unix(date, 23, 59, 59)?;
-    Some((start, end))
+fn day_interval((secs, nanos): UnixInstant) -> Option<(i64, i64)> {
+    let date = crate::timefmt::instant_date(secs, nanos)?;
+    let day_at = |h, m, s| crate::timefmt::date_at_hms_unix(date, h, m, s);
+    Some((day_at(0, 0, 0)?, day_at(23, 59, 59)?))
 }
 
 fn relative_regex() -> Option<&'static Regex> {
@@ -510,8 +516,8 @@ fn count_regex() -> Option<&'static Regex> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn anchor() -> i64 {
-        crate::timefmt::date_at_hms_unix((2026, 10, 19), 12, 0, 0).unwrap()
+    fn anchor() -> UnixInstant {
+        (1_792_411_200, 0) // 2026-10-19T12:00:00Z
     }
 
     #[test]
@@ -733,3 +739,5 @@ mod tests {
 
 #[cfg(test)]
 mod policy_tests;
+#[cfg(test)]
+mod reference_tests;

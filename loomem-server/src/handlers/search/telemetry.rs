@@ -685,8 +685,8 @@ mod e2_invariants {
     fn calendar_window_is_explicit_and_half_open() {
         let anchor = DateTime::parse_from_rfc3339("2023-05-30T15:40:00Z")
             .unwrap()
-            .with_timezone(&Utc)
-            .timestamp();
+            .with_timezone(&Utc);
+        let anchor = (anchor.timestamp(), anchor.timestamp_subsec_nanos());
         for policy in [OperationPolicy::E2D, OperationPolicy::E2C] {
             let value = plan("what happened last month", Some(anchor), policy);
             let interval = value.half_open_interval().unwrap();
