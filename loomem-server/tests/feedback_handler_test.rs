@@ -7,11 +7,11 @@
 //!
 //! HTTP-layer wiring (axum router, auth middleware, JSON serde) is
 //! covered separately by the in-process `mod tests` block in
-//! `loomem-server/src/main.rs`. This file is the integration-tests
-//! crate entry — loomem-server has no `[lib]` target, so cross-crate
-//! HTTP-level setup is not reachable from here without exposing the
-//! whole server library; the service-layer integration is what AC-14
-//! gates against (`cargo test --test feedback_handler_test`).
+//! `loomem-server/src/tests/`. This file is the integration-tests
+//! crate entry — that router fixture is a `cfg(test)` module of the
+//! library, so cross-crate HTTP-level setup is not reachable from here;
+//! the service-layer integration is what AC-14 gates against
+//! (`cargo test --test feedback_handler_test`).
 
 use tempfile::TempDir;
 

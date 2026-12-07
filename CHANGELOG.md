@@ -34,6 +34,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status. Call-site WARN lines show the full error chain. Log filters that
   match `LLM chat failed` at WARN no longer see these lines.
 
+- `loomem-server` builds both of its binaries on one library. Its modules
+  were compiled twice, from `main.rs` for the stock binary and from `lib.rs`
+  for the hosted engine, with two `AppState` definitions, and the library
+  ran no tests. `lib.rs` is now the only module tree: `main.rs` only sets up
+  logging, loads the config and starts the server or the `--reembed` mode,
+  the unit tests run in the library (`cargo test --lib`), and one
+  constructor assembles `AppState` for the server and the hosted engine.
+  No behaviour change: snapshot tests pin the route table and the MCP
+  `tools/list` result.
+  The startup log lines keep their text and level, but their `target` is now
+  under `loomem_server::server::…` instead of `loomem_server`; prefix filters
+  such as `loomem_server=…` still match.
+
 ### Fixed
 
 - With `[llm] fallback_to_regex = true` (the shipped default),

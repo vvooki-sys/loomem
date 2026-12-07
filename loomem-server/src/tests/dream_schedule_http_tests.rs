@@ -1,5 +1,5 @@
-//! HTTP-level tests for `/v1/dream/schedule*`. Included from `main.rs`
-//! `mod tests` via `#[path]`, so `super::*` is that module: `make_test_app`,
+//! HTTP-level tests for `/v1/dream/schedule*`. Included from
+//! `src/tests/mod.rs` via `#[path]`, so `super::*` is that module: `make_test_app`,
 //! `make_test_app_cfg`, `test_config`, `send`, and the axum/http imports.
 
 use super::*;

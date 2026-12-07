@@ -23,7 +23,7 @@ pub mod stream_stats;
 pub mod types;
 pub mod workers;
 
-// Re-export all public handler functions so main.rs doesn't need to change
+// Re-export all public handler functions so the router wiring in `server/routes.rs` doesn't need to change
 pub use admin::{
     admin_ui_handler, api_delete_memory_handler, api_purge_namespace_handler,
     api_update_memory_handler, backfill_content_type_handler, backfill_event_dates_handler,

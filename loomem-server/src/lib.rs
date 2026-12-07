@@ -1,10 +1,8 @@
-//! Library surface for the feature-gated Hosted engine binary.
-//! The original server and its unit-test fixture remain in `main.rs`.
-//!
-//! The library builds no test target: the shared handler tests depend on the
-//! router fixture in `main.rs` (`crate::tests`), so `main.rs` includes the
-//! Hosted module under `cfg(test)` and runs its unit tests there.
-#![cfg(all(feature = "hosted-engine", not(test)))]
+//! The Loomem server: every module of the HTTP/MCP engine and its shared
+//! [`AppState`]. Both binaries link this library: `loomem-server` runs
+//! [`server::run`], and `hosted_shared_engine` (feature `hosted-engine`) runs
+//! the Hosted adapter. The unit tests and their router fixture
+//! (`crate::tests`) live here too.
 
 pub mod access_hook;
 pub mod auth;
@@ -12,6 +10,8 @@ pub mod content_type;
 pub mod deferred;
 pub mod entity_worker;
 pub mod evaluation_clock;
+#[cfg(feature = "evaluation")]
+mod evaluation_readiness;
 pub mod evidence;
 pub mod handlers;
 pub mod local_embedding;
@@ -21,10 +21,14 @@ pub mod mcp;
 pub mod oauth;
 pub mod rate_limiter;
 pub mod resource_guards;
+pub mod server;
 pub mod spa;
 
 #[cfg(feature = "hosted-engine")]
 pub mod hosted;
+
+#[cfg(test)]
+mod tests;
 
 use loomem_core::embedding_queue::EmbeddingQueue;
 use loomem_core::entity_extraction_queue::EntityExtractionQueue;
