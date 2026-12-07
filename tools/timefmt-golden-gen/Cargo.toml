@@ -6,9 +6,9 @@ rust-version = "1.93.1"
 publish = false
 description = "Evidence tool: writes the timefmt golden fixture consumed by loomem-core's timefmt tests"
 
-# Deliberately its own root: this tool is the only place `chrono` may appear
-# once loomem-server drops it too, and it must never enter the engine
-# workspace lockfile or its audit. The root Cargo.toml lists this directory
+# Deliberately its own root: this tool is the only place `chrono` appears
+# (loomem-core and loomem-server no longer use it), and it must never enter
+# the engine workspace lockfile or its audit. The root Cargo.toml lists this directory
 # under `exclude`.
 [workspace]
 

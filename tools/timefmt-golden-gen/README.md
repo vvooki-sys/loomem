@@ -5,8 +5,9 @@ Evidence tool for `loomem-core/src/timefmt.rs`. It writes the golden fixture
 implementation**: the `timefmt` functions as they were when they called
 `chrono` 0.4.45 (`src/timefmt.rs`, kept verbatim), plus the chrono
 expressions `loomem-server` evaluated before it dropped chrono
-(`src/server.rs`), run over the corpora in `src/main.rs`. The engine's `timefmt` no longer uses chrono; its golden test
-compares the in-tree implementation against the committed fixture.
+(`src/server.rs`), run over the corpora in `src/main.rs`. The engine no
+longer uses chrono; its golden test compares the in-tree `timefmt` against
+the committed fixture.
 
 It is deliberately **not** a workspace member (`exclude` in the root
 `Cargo.toml`, own `[workspace]` table, own untracked `Cargo.lock`): `chrono`
