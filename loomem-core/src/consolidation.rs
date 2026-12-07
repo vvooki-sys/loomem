@@ -317,6 +317,7 @@ fn parse_structured_response(
         // attributed_to tracks the source statement's speaker; a consolidated
         // chunk merges several sources, so leave it None.
         attributed_to: None,
+        extra: Default::default(),
     };
 
     Some(Enrichment {
@@ -697,6 +698,7 @@ pub async fn consolidate(
                         last_rated_at: None,
                         provenance_role: crate::storage::ProvenanceRole::Claim,
                         fragment: None,
+                        extra: Default::default(),
                     };
 
                     derived_safety::protect_derived_chunk(&mut l1_chunk, pii_filter);

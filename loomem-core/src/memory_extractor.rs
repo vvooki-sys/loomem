@@ -328,6 +328,7 @@ impl ExtractedFact {
             original_content: None,
             topic: self.custom_topic(),
             attributed_to: self.attributed_to.clone(),
+            extra: Default::default(),
         }
     }
 }

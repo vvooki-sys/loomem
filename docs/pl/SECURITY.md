@@ -2,7 +2,7 @@
 
 # Przegląd bezpieczeństwa
 
-Ostatnia aktualizacja: 2026-10-21
+Ostatnia aktualizacja: 2026-12-07
 
 Ten dokument opisuje model bezpieczeństwa Loomem: uwierzytelnianie, szyfrowanie danych w spoczynku i podczas transmisji, obsługę danych osobowych oraz logowanie. Brakujące mechanizmy ochrony są wskazane w części [Znane ograniczenia](#known-limitations).
 
@@ -96,6 +96,8 @@ Wkłady do grafu są powiązane z właścicielem encji lub krawędzi, identyfika
 ### Fragmenty źródłowe a koperta szyfrowania
 
 Opcjonalna funkcja fragmentów źródłowych ([`[fragments]`](configuration.md#fragments), domyślnie `enabled = false`) zapisuje pochodzenie każdego fragmentu — identyfikator fragmentu źródłowego, zakres bajtów w źródle, indeks tury, rolę autora i datę rozmowy — jako pole najwyższego poziomu fragmentu, **poza** szyfrowanym ładunkiem. Koperta obejmuje tylko `(content, metadata, extraction_meta)`; pochodzenie fragmentu jest zapisywane obok jawnych pól routingu. W rezultacie przy włączonym szyfrowaniu i fragmentach dzień rozmowy, struktura tur i rola autora każdego fragmentu są czytelne z surowej bazy, choć ta sama data wewnątrz szyfrowanych metadanych fragmentu nie jest. Tekst fragmentu jest szyfrowany tak samo jak treść każdego innego fragmentu.
+
+Pola dopisane do rekordu fragmentu przez nowszą wersję, których starsza binarka nie zna i które zachowuje przy ponownym zapisie rekordu, podlegają temu samemu podziałowi: nieznane pola `extraction_meta` trafiają do szyfrowanego ładunku, a nieznane pola najwyższego poziomu oraz nieznane pola `source` i `fragment` pozostają poza nim jako jawne, także po szyfrowaniu wstecznym.
 
 **Zasada operacyjna:** nie włączaj `[fragments]` w instancji korzystającej z szyfrowania danych w spoczynku, dopóki pochodzenie fragmentu nie zostanie przeniesione do koperty (planowane jako osobna zmiana wymagająca migracji). W samodzielnie hostowanych instancjach bez tego szyfrowania nie ma to znaczenia — wszystkie pola i tak są jawne.
 

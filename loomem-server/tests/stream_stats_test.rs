@@ -59,6 +59,7 @@ fn chunk(
         original_content: Some(SECRET.to_string()),
         topic: None,
         attributed_to: attributed.map(str::to_string),
+        extra: Default::default(),
     });
     Chunk {
         id: id.to_string(),
@@ -100,6 +101,7 @@ fn chunk(
         last_rated_at: None,
         provenance_role: ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     }
 }
 

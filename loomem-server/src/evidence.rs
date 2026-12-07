@@ -219,6 +219,7 @@ mod tests {
             original_content: None,
             topic: None,
             attributed_to: attributed_to.map(str::to_owned),
+            extra: Default::default(),
         }
     }
 
@@ -232,6 +233,7 @@ mod tests {
             turn_index: 1,
             role: Some("assistant".into()),
             conversation_date: Some("2023-03-19".into()),
+            extra: Default::default(),
         });
         chunk
     }

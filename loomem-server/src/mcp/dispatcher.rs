@@ -399,6 +399,7 @@ async fn store_extraction_meta(
         topic: None,
         // Date-probe path does not carry per-statement speaker attribution.
         attributed_to: None,
+        extra: Default::default(),
     };
     (meta, valid_from_ts)
 }
@@ -555,6 +556,7 @@ async fn tool_store_inner(
         last_rated_at: None,
         provenance_role: loomem_core::storage::ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     };
 
     // Brief 2026-09-02 O1: explicit versioning. Validated and linked before

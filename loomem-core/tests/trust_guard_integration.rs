@@ -86,6 +86,7 @@ fn chunk_with_trust(id: &str, stream: &str, trust: Option<&str>) -> Chunk {
         last_rated_at: None,
         provenance_role: loomem_core::storage::ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     }
 }
 
@@ -287,6 +288,7 @@ fn test_extra_mutator_runs_atomically_on_apply() -> Result<()> {
         original_content: None,
         topic: None,
         attributed_to: None,
+        extra: Default::default(),
     });
     store.store_chunk(&old)?;
 
@@ -392,6 +394,7 @@ async fn test_dream_run_e2e_blocks_a1_supersede() -> Result<()> {
         original_content: None,
         topic: None,
         attributed_to: None,
+        extra: Default::default(),
     });
     store.store_chunk(&a1)?;
 

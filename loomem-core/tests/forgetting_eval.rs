@@ -100,6 +100,7 @@ fn base_chunk(id: &str, stream: &str, content: &str) -> Chunk {
         last_rated_at: None,
         provenance_role: loomem_core::storage::ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     }
 }
 

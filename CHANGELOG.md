@@ -58,6 +58,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and failed again on every run. Every final failure is now counted in
   `llm_failures_recent`. With `fallback_to_regex = false` the error goes to
   consolidation as before, with one WARN line.
+- Rewriting a chunk no longer drops fields this binary does not know.
+  Unknown chunk fields were ignored on read, so any read-modify-write (the
+  access count bumped on retrieval, a boost, consolidation) silently
+  deleted data that a newer release, a fork or an embedding binary had
+  written, for example after a rollback. `Chunk` and the structs nested in
+  a chunk row (`ExtractionMeta`, `FragmentMeta`, `SourceTag`) now keep them
+  in a new public field `extra` (`#[serde(flatten)]`, a JSON map) and write
+  them back, on the plaintext and the encrypted path. Their values are
+  kept, not their bytes: on rewrite unknown keys follow the known fields
+  in sorted key order, numbers are re-serialized (`2.50` becomes `2.5`, an
+  integer outside the 64-bit range loses precision), and of a duplicated
+  unknown key the last value wins. A row without unknown fields serializes
+  byte-identically, and legacy rows decode as before, including the legacy
+  string form of `source`.
+  - With at-rest encryption on, only `content`, `metadata` and
+    `extraction_meta` (including its unknown fields) are inside the
+    encrypted payload. Unknown top-level, `source` and `fragment` fields
+    stay outside it in plaintext, also after the encrypt backfill.
+  - Equality of `SourceTag` and `FragmentMeta` now includes unknown
+    fields: two values that differ only there are no longer equal.
+  - Limits: an unknown enum variant (for example a new fact type) still
+    fails to decode; the encrypted payload's shape cannot be extended this
+    way; other row types (graph rows, for example) are not covered; and
+    the protection applies only when the older binary already contains
+    this change.
+  - The positional (JSON array) form of these structs, which the engine
+    never wrote, is no longer accepted.
+  - New `RocksDbStore::decode_chunk_envelope` decodes a stored row without
+    decrypting it (field values as stored, no envelope key in `extra`);
+    the `/admin/streams/stats` scan uses it.
+  - Code that builds any of these four structs with a struct literal must
+    add `extra: Default::default()`. A chunk whose unknown fields contain
+    the reserved envelope key `encrypted_payload` is refused on write
+    instead of being stored. The evaluation ingest-readiness receipt still
+    rejects unknown fields inside its nested objects.
 
 ## [0.6.0] - 2026-12-01
 

@@ -14,6 +14,13 @@ pub struct SourceTag {
     /// Channel through which the chunk arrived: "telegram" | "mcp" | "http" | "cli"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
+    /// Fields this binary does not know, kept so a read-modify-write never
+    /// drops what a newer release wrote. Values are kept, not bytes (key
+    /// order and number formatting as described on `Chunk::extra`). Empty for
+    /// tags this binary builds itself, and then not serialized. Must stay the
+    /// last field.
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl SourceTag {
@@ -23,6 +30,7 @@ impl SourceTag {
             agent: agent.into(),
             session: None,
             channel: None,
+            extra: Default::default(),
         }
     }
 
@@ -91,6 +99,7 @@ mod tests {
             agent: "claude-code".into(),
             session: Some("sess-123".into()),
             channel: Some("mcp".into()),
+            extra: Default::default(),
         };
         assert_eq!(tag.to_string(), "claude-code/mcp@sess-123");
     }

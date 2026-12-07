@@ -801,6 +801,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         }
     }
 
@@ -818,6 +819,7 @@ mod tests {
             original_content: None,
             topic: None,
             attributed_to: attributed.map(str::to_string),
+            extra: Default::default(),
         }
     }
 

@@ -394,6 +394,7 @@ fn fragment_chunk_fills_fragment_fields_and_keeps_template() {
         last_rated_at: None,
         provenance_role: crate::storage::ProvenanceRole::Evidence,
         fragment: None,
+        extra: Default::default(),
     };
     let chunk = fragment_chunk(&fragments[1], &template);
     assert_eq!(chunk.id, "src-1:f1");

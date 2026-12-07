@@ -596,6 +596,7 @@ fn build_dream_chunk(
             // attributed_to tracks the source statement's speaker; this
             // synthesized chunk has no single source statement, so leave it None.
             attributed_to: None,
+            extra: Default::default(),
         }),
         deleted_at: None,
         trust_level: Some(derived_trust(ctx.chunks.iter()).to_string()),
@@ -607,6 +608,7 @@ fn build_dream_chunk(
         last_rated_at: None,
         provenance_role: crate::storage::ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     }
 }
 

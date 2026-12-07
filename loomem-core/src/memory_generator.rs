@@ -416,6 +416,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: crate::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         };
 
         groups.insert("TestEntity".to_string(), vec![chunk1]);

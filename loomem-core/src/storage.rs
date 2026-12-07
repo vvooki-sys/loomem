@@ -10,6 +10,8 @@ use crate::persisted_codec;
 use crate::source_tag::{deserialize_source_compat, SourceTag};
 use crate::tantivy_index::TantivyConfig;
 
+#[cfg(test)]
+mod chunk_extra_tests;
 mod consolidation;
 mod ingest_lineage;
 mod lifecycle;
@@ -114,6 +116,13 @@ pub struct ExtractionMeta {
     /// deserializing unchanged).
     #[serde(default)]
     pub attributed_to: Option<String>,
+    /// Fields this binary does not know, kept so a read-modify-write never
+    /// drops what a newer release wrote. Values are kept, not bytes (key
+    /// order and number formatting as described on `Chunk::extra`). Empty for
+    /// metadata this binary builds itself, and then not serialized, so such
+    /// rows stay byte-identical. Must stay the last field.
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl ExtractionMeta {
@@ -227,6 +236,18 @@ pub struct Chunk {
     /// rows deserialize as `None`.
     #[serde(default)]
     pub fragment: Option<crate::fragments::FragmentMeta>,
+
+    /// Top-level fields this binary does not know, kept so that a
+    /// read-modify-write (access count, boost, consolidation, ...) never drops
+    /// data written by a newer release or another build of the engine. Their
+    /// values are kept, not their bytes: on rewrite they follow the known
+    /// fields in sorted key order, numbers are re-serialized by serde_json
+    /// (`2.50` becomes `2.5`; an integer outside the i64/u64 range loses
+    /// precision), and of a duplicated unknown key the last value wins. Empty for
+    /// every chunk this binary writes itself, and then not serialized, so
+    /// such rows stay byte-identical. Must stay the last field.
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// /138 phase 2: storage-layer envelope for a chunk written with field-level
@@ -260,6 +281,18 @@ pub(crate) struct StoredChunkRead {
     pub(crate) chunk: Chunk,
     #[serde(default)]
     pub(crate) encrypted_payload: Vec<u8>,
+}
+
+/// Routing-only read of the on-disk envelope for
+/// `RocksDbStore::decode_chunk_envelope`: like `StoredChunkRead`, but the
+/// ciphertext is skipped while parsing instead of being collected into bytes
+/// that would only be thrown away.
+#[derive(Deserialize)]
+struct StoredChunkRoutingRead {
+    #[serde(flatten)]
+    chunk: Chunk,
+    #[serde(default, rename = "encrypted_payload")]
+    _payload: serde::de::IgnoredAny,
 }
 
 /// Derive trust level from source field.
@@ -652,6 +685,19 @@ impl RocksDbStore {
         Ok(())
     }
 
+    /// Decode a stored chunk row WITHOUT decrypting it, for scans that read
+    /// only the plaintext routing fields (stream, level, timestamps, flags).
+    /// Field values are exactly as stored: on an encrypted row `content`,
+    /// `metadata` and `extraction_meta` are the cleared placeholders. The
+    /// envelope's `encrypted_payload` is dropped, so `extra` holds only
+    /// fields this binary does not know. Use `decode_chunk` for anything that
+    /// needs the content.
+    pub fn decode_chunk_envelope(bytes: &[u8]) -> Result<Chunk> {
+        let staged: StoredChunkRoutingRead =
+            serde_json::from_slice(bytes).context("Failed to deserialize chunk envelope")?;
+        Ok(staged.chunk)
+    }
+
     /// /138 §D: single decode chokepoint, inverse of the `store_chunk` write
     /// envelope. Reconstitutes a `Chunk` from raw on-disk bytes: parses the
     /// flattened routing fields, and — if `encrypted_payload` is present —
@@ -713,6 +759,14 @@ impl RocksDbStore {
             chunk.level
         );
         warn_if_zombie_level(chunk);
+        // A row decoded as a bare `Chunk` (not through `decode_chunk`) would
+        // carry the envelope's own key in `extra`; writing it back would
+        // duplicate or forge `encrypted_payload`. Refuse instead.
+        anyhow::ensure!(
+            !chunk.extra.contains_key("encrypted_payload"),
+            "chunk {} carries the reserved key `encrypted_payload` among its unknown fields",
+            chunk.id
+        );
         if self.encryption.is_enabled() {
             let payload =
                 serde_json::to_vec(&(&chunk.content, &chunk.metadata, &chunk.extraction_meta))
@@ -1794,6 +1848,7 @@ mod tests {
             original_content: None,
             topic: None,
             attributed_to: None,
+            extra: Default::default(),
         }
     }
 
@@ -1880,6 +1935,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: crate::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         };
         store.store_chunk(&chunk)?;
 
@@ -2196,6 +2252,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: crate::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         };
         let orphan2 = Chunk {
             id: "orphan-2".to_string(),
@@ -2237,6 +2294,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: crate::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         };
         let normal = Chunk {
             id: "normal-1".to_string(),
@@ -2278,6 +2336,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: crate::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         };
 
         store.store_chunk(&orphan1)?;
@@ -2354,6 +2413,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: crate::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         }
     }
 
@@ -2417,6 +2477,7 @@ mod tests {
             original_content: None,
             topic: None,
             attributed_to: None,
+            extra: Default::default(),
         });
         store.store_chunk(&chunk).expect("store_chunk");
 
@@ -2522,6 +2583,7 @@ mod tests {
             original_content: None,
             topic: None,
             attributed_to: None,
+            extra: Default::default(),
         });
         store.store_chunk(&chunk).expect("store_chunk");
 
@@ -2812,6 +2874,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: crate::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         };
 
         store.store_chunk(&chunk)?;
@@ -2894,6 +2957,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: crate::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         };
 
         let chunk2 = Chunk {
@@ -2936,6 +3000,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: crate::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         };
 
         let chunk3 = Chunk {
@@ -2978,6 +3043,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: crate::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         };
 
         store.store_chunk(&chunk1)?;

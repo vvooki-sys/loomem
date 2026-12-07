@@ -41,6 +41,7 @@ fn seed(state: &Arc<AppState>, id: &str) -> Chunk {
         last_rated_at: None,
         provenance_role: loomem_core::storage::ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     };
     state.store.store_chunk(&chunk).unwrap();
     chunk

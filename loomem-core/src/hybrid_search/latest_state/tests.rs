@@ -234,6 +234,7 @@ fn ingest_fragment(conversation_date: Option<&str>) -> Chunk {
         turn_index: 0,
         role: Some("user".to_string()),
         conversation_date: conversation_date.map(str::to_string),
+        extra: Default::default(),
     });
     assert!(is_ingest_fragment(&chunk));
     chunk

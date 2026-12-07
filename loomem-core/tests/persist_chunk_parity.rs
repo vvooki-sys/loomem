@@ -92,6 +92,7 @@ fn make_chunk(id: &str, content: &str, stream: &str, level: i32) -> Chunk {
         last_rated_at: None,
         provenance_role: loomem_core::storage::ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     }
 }
 

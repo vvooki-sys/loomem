@@ -78,6 +78,13 @@ pub struct FragmentMeta {
     pub role: Option<String>,
     #[serde(default)]
     pub conversation_date: Option<String>,
+    /// Fields this binary does not know, kept so a read-modify-write never
+    /// drops what a newer release wrote. Values are kept, not bytes (key
+    /// order and number formatting as described on `Chunk::extra`). Empty for
+    /// metadata this binary builds itself, and then not serialized. Must stay
+    /// the last field.
+    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl From<&SourceFragment> for FragmentMeta {
@@ -89,6 +96,7 @@ impl From<&SourceFragment> for FragmentMeta {
             turn_index: fragment.turn_index,
             role: fragment.role.clone(),
             conversation_date: fragment.conversation_date.clone(),
+            extra: Default::default(),
         }
     }
 }

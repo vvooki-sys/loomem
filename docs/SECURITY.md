@@ -1,6 +1,6 @@
 # Security overview
 
-*Last updated: 2026-10-21*
+*Last updated: 2026-12-07*
 
 This document describes Loomem's security model: authentication, encryption at rest, data in transit, PII handling, and logging. Where Loomem does not have a control in place, the gap is named explicitly under [Known limitations](#known-limitations).
 
@@ -87,6 +87,8 @@ Graph contributions are bound to their entity/edge owner, memory ID, stream and 
 ### Source fragments and the envelope
 
 The opt-in source-fragment feature ([`[fragments]`](configuration.md#fragments), `enabled = false` by default) stores each fragment's provenance — source chunk id, byte range within the source, turn index, author role, and the conversation date — as a top-level chunk field, **outside** the encrypted payload. The envelope covers only `(content, metadata, extraction_meta)`; the fragment provenance is persisted next to the plaintext routing fields. Consequence: with at-rest encryption enabled and fragments enabled, the day of each conversation, its turn structure, and the author role of every fragment are readable from the raw database, even though the same conversation date inside the chunk's encrypted metadata is not. Fragment text itself is encrypted like any other chunk content.
+
+Fields a newer release added to a chunk row, which an older binary does not know and keeps when it rewrites the row, follow the same split: unknown fields of `extraction_meta` are inside the encrypted payload, while unknown top-level fields and unknown fields of `source` and `fragment` stay outside it in plaintext, also after the encrypt backfill.
 
 **Operating rule:** do not enable `[fragments]` on an instance that uses at-rest encryption until the fragment provenance is moved inside the envelope (planned as a separate, migrating change). On self-host instances without at-rest encryption this makes no difference — every chunk field is plaintext there anyway.
 

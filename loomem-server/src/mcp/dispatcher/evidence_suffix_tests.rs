@@ -55,6 +55,7 @@ async fn seed(state: &Arc<AppState>) {
         turn_index: 0,
         role: Some("user".into()),
         conversation_date: Some("2024-01-01".into()),
+        extra: Default::default(),
     });
     persist(state, chunk).await;
 }

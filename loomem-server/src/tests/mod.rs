@@ -553,6 +553,7 @@ fn bf_chunk(id: &str, stream: &str, content: &str) -> loomem_core::storage::Chun
         last_rated_at: None,
         provenance_role: loomem_core::storage::ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     }
 }
 
@@ -784,6 +785,7 @@ fn event_date_chunk(id: &str, stream: &str, event_date: &str) -> loomem_core::st
         original_content: None,
         topic: None,
         attributed_to: None,
+        extra: Default::default(),
     });
     chunk
 }
@@ -952,6 +954,7 @@ fn delete_contract_test_chunk(id: &str) -> loomem_core::storage::Chunk {
         last_rated_at: None,
         provenance_role: loomem_core::storage::ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     }
 }
 

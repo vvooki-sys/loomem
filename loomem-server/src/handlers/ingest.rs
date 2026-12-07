@@ -495,6 +495,7 @@ pub async fn store_handler(
             agent: agent.clone(),
             session: payload.source_session.clone(),
             channel: payload.source_channel.clone(),
+            extra: Default::default(),
         })
     } else {
         payload
@@ -550,6 +551,7 @@ pub async fn store_handler(
         last_rated_at: None,
         provenance_role: loomem_core::storage::ProvenanceRole::Claim,
         fragment: None,
+        extra: Default::default(),
     };
 
     // Contradiction detection: check if new chunk updates/extends existing memory
@@ -959,6 +961,7 @@ mod tests {
             last_rated_at: None,
             provenance_role: loomem_core::storage::ProvenanceRole::Claim,
             fragment: None,
+            extra: Default::default(),
         }
     }
 

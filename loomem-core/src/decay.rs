@@ -455,6 +455,7 @@ mod tests {
                 last_rated_at: None,
                 provenance_role: crate::storage::ProvenanceRole::Claim,
                 fragment: None,
+                extra: Default::default(),
             }
         }
 
