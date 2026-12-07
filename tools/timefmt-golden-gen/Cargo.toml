@@ -1,0 +1,19 @@
+[package]
+name = "timefmt-golden-gen"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.93.1"
+publish = false
+description = "Evidence tool: writes the timefmt golden fixture consumed by loomem-core's timefmt tests"
+
+# Deliberately its own root: this tool is the only place `chrono` may appear
+# once loomem-server drops it too, and it must never enter the engine
+# workspace lockfile or its audit. The root Cargo.toml lists this directory
+# under `exclude`.
+[workspace]
+
+[dependencies]
+# The reference implementation. Pinned to the exact version that produced
+# the committed fixture; the fixture documents what *it* printed and parsed.
+chrono = "=0.4.45"
+serde_json = "1.0"
