@@ -787,3 +787,7 @@ mod mcp;
 // By-id routes over a row the store cannot decode.
 #[path = "route_authority_unreadable_tests.rs"]
 mod unreadable;
+
+// Shared-scope role rules for five callers over every route and tool.
+#[path = "route_authority_roles_tests.rs"]
+mod roles;
