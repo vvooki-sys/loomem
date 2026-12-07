@@ -875,10 +875,12 @@ mod tests {
     /// for both custom and defaulted values (server-degradation fix A1).
     #[test]
     fn build_http_client_succeeds_with_pool_settings() {
-        let mut config = LlmConfig::default();
-        config.pool_max_idle_per_host = 8;
-        config.pool_idle_timeout_secs = 45;
-        config.tcp_keepalive_secs = 15;
+        let config = LlmConfig {
+            pool_max_idle_per_host: 8,
+            pool_idle_timeout_secs: 45,
+            tcp_keepalive_secs: 15,
+            ..LlmConfig::default()
+        };
         assert!(config.build_http_client().is_ok());
         // Defaults are also valid (configs that predate the pool fields).
         assert!(LlmConfig::default().build_http_client().is_ok());
@@ -987,8 +989,10 @@ mod tests {
     }
 
     fn named_provider(name: &str, api_key_env: Option<&str>) -> LlmConfig {
-        let mut cfg = LlmConfig::default();
-        cfg.provider = name.to_string();
+        let mut cfg = LlmConfig {
+            provider: name.to_string(),
+            ..LlmConfig::default()
+        };
         cfg.providers.insert(
             name.to_string(),
             LlmProviderConfig {
@@ -1006,8 +1010,10 @@ mod tests {
     /// that does not exist resolves to nothing for both.
     #[test]
     fn completions_key_present_matches_get_api_key_for_builtin_openai() {
-        let mut cfg = LlmConfig::default();
-        cfg.api_key_env = "LOOMEM_TEST_LLM_KEY_PRESENT_NO_SUCH_VAR_4c2a".to_string();
+        let mut cfg = LlmConfig {
+            api_key_env: "LOOMEM_TEST_LLM_KEY_PRESENT_NO_SUCH_VAR_4c2a".to_string(),
+            ..LlmConfig::default()
+        };
         for inline in [None, Some(""), Some("sk-inline")] {
             cfg.api_key = inline.map(str::to_string);
             assert_eq!(
@@ -1042,8 +1048,10 @@ mod tests {
         let ollama = named_provider("ollama", None);
         assert!(ollama.completions_key_present_with(|_| None));
         // An undefined provider cannot resolve, so nothing is "present".
-        let mut undefined = LlmConfig::default();
-        undefined.provider = "nope".to_string();
+        let undefined = LlmConfig {
+            provider: "nope".to_string(),
+            ..LlmConfig::default()
+        };
         assert!(!undefined.completions_key_present_with(|_| Some("k".to_string())));
     }
 
@@ -1132,9 +1140,11 @@ mod tests {
     #[test]
     #[ignore = "env-var race; manually verified (serial_test not in deps)"]
     fn env_overrides_embedding_provider_and_dim() {
-        let mut cfg = LlmConfig::default();
-        cfg.embedding_provider = "local".to_string();
-        cfg.embedding_dim = 384;
+        let mut cfg = LlmConfig {
+            embedding_provider: "local".to_string(),
+            embedding_dim: 384,
+            ..LlmConfig::default()
+        };
         std::env::set_var("LOOMEM_EMBEDDING_PROVIDER", "openai");
         std::env::set_var("LOOMEM_EMBEDDING_DIM", "1536");
         cfg.apply_env_overrides();
@@ -1147,9 +1157,11 @@ mod tests {
     #[test]
     #[ignore = "env-var race; manually verified (serial_test not in deps)"]
     fn env_unknown_embedding_values_keep_current() {
-        let mut cfg = LlmConfig::default();
-        cfg.embedding_provider = "local".to_string();
-        cfg.embedding_dim = 384;
+        let mut cfg = LlmConfig {
+            embedding_provider: "local".to_string(),
+            embedding_dim: 384,
+            ..LlmConfig::default()
+        };
         std::env::set_var("LOOMEM_EMBEDDING_PROVIDER", "bogus");
         std::env::set_var("LOOMEM_EMBEDDING_DIM", "-1");
         cfg.apply_env_overrides();

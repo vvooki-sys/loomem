@@ -127,8 +127,10 @@ mod tests {
         );
         let (base_url, server) =
             crate::test_http::serve_once("500 Internal Server Error", &body, None).await;
-        let mut cfg = LlmConfig::default();
-        cfg.provider = "mock".to_string();
+        let mut cfg = LlmConfig {
+            provider: "mock".to_string(),
+            ..LlmConfig::default()
+        };
         cfg.providers.insert(
             "mock".to_string(),
             crate::llm_provider::LlmProviderConfig {

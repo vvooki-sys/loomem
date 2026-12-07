@@ -662,12 +662,20 @@ async fn truncated_completion_keeps_source_without_admitting_valid_json_prefix()
         assert!(result.content[0]
             .text
             .contains("output token limit reached"));
-        assert!(!result.content[0].text.contains("503"));
+        // The status is rendered as `Extraction failed (<status>)`; match that
+        // phrase, not a bare digit string the random source id can contain.
+        assert!(result.content[0].text.contains("Extraction failed (200)"));
+        assert!(!result.content[0].text.contains("Extraction failed (503)"));
         let records = chunks(&state, "phase18");
         assert_eq!(records.len(), 1);
         let source = &records[0];
         assert_eq!(kind(source), "source");
         assert!(result.content[0].text.contains(&source.id));
+        // Nothing but the random source id may carry the digits "503".
+        assert!(!result.content[0]
+            .text
+            .replace(&source.id, "")
+            .contains("503"));
         assert_eq!(chat.calls(), 1);
         let indexed = state
             .tantivy
