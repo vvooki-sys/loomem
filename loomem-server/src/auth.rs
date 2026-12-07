@@ -331,7 +331,7 @@ mod tests {
         assert!(is_valid_stream_id("__user_default__"));
         assert!(is_valid_stream_id("__shared_team__"));
         assert!(is_valid_stream_id("__project_alpha__"));
-        assert!(is_valid_stream_id("plej-lukasz-gumowski"));
+        assert!(is_valid_stream_id("acme-jane-doe"));
         assert!(is_valid_stream_id("001"));
         assert!(is_valid_stream_id("550e8400-e29b-41d4-a716-446655440000"));
         assert!(is_valid_stream_id("__user_jane.doe@example.com"));

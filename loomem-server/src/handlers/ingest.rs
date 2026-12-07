@@ -910,7 +910,7 @@ mod tests {
         assert!(!auto_dream_eligible("__project_alpha", "001"));
         // Genuine private streams are eligible.
         assert!(auto_dream_eligible(DEFAULT_STREAM_ID, "001"));
-        assert!(auto_dream_eligible("__user_lukasz", "001"));
+        assert!(auto_dream_eligible("__user_jane", "001"));
         // A non-shared numeric namespace (e.g. personal "100") stays eligible.
         assert!(auto_dream_eligible("100", "001"));
     }
