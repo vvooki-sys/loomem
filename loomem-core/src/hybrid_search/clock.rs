@@ -8,7 +8,7 @@ use crate::decay::DecayConfig;
 pub(super) enum SearchClock {
     #[default]
     System,
-    #[cfg(feature = "evaluation")]
+    #[cfg(any(test, feature = "evaluation"))]
     /// Unix seconds.
     Fixed(i64),
 }
@@ -17,7 +17,7 @@ impl SearchClock {
     fn timestamp(&self) -> i64 {
         match self {
             Self::System => crate::timefmt::now().0,
-            #[cfg(feature = "evaluation")]
+            #[cfg(any(test, feature = "evaluation"))]
             Self::Fixed(time) => *time,
         }
     }
@@ -26,7 +26,7 @@ impl SearchClock {
 impl HybridSearchEngine {
     /// Freeze scoring time (unix seconds) for reproducible evaluation; decay
     /// remains enabled.
-    #[cfg(feature = "evaluation")]
+    #[cfg(any(test, feature = "evaluation"))]
     pub fn with_fixed_time(config: crate::config::Config, time: i64) -> Self {
         Self {
             config,
@@ -42,7 +42,8 @@ impl HybridSearchEngine {
         decay_config: &DecayConfig,
     ) -> f64 {
         let now = self.clock.timestamp();
-        let age_seconds = (now - timestamp) as f64;
+        // A future timestamp has age 0, like the recency signal: never a boost.
+        let age_seconds = now.saturating_sub(timestamp).max(0) as f64;
 
         // Select lambda based on level
         let lambda = match level {
@@ -63,6 +64,10 @@ impl HybridSearchEngine {
         decay
     }
 }
+
+#[cfg(test)]
+#[path = "future_decay_tests.rs"]
+mod future_decay_tests;
 
 #[cfg(all(test, feature = "evaluation"))]
 mod tests {

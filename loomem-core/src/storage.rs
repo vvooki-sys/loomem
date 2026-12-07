@@ -13,6 +13,8 @@ use crate::tantivy_index::TantivyConfig;
 #[cfg(test)]
 mod chunk_extra_tests;
 mod consolidation;
+#[cfg(test)]
+mod implicit_boost_tests;
 mod ingest_lineage;
 mod lifecycle;
 mod provenance_role;
@@ -994,11 +996,11 @@ impl RocksDbStore {
 
             // Check cooldown (max 1 boost per cooldown period per chunk)
             if let Some(last) = chunk.last_implicit_boost {
-                if now - last < cooldown_secs {
+                let since = now.saturating_sub(last);
+                if since < cooldown_secs {
                     debug!(
                         "Implicit boost skipped for {} (cooldown, last={}s ago)",
-                        id,
-                        now - last
+                        id, since
                     );
                     return Ok(false);
                 }

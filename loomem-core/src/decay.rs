@@ -144,11 +144,16 @@ fn compute_new_score(
         base_factor
     };
 
-    let last_decay = chunk.last_decay.unwrap_or(chunk.timestamp);
-    let hours_elapsed = ((now_secs - last_decay) as f64) / 3600.0;
+    // A base later than `now` (the chunk is stamped in the future) has age 0.
+    let hours_elapsed = (now_secs.saturating_sub(decay_base(chunk)) as f64) / 3600.0;
 
     // Apply decay: new_score = old_score * factor^hours
     chunk.score * factor.powf(hours_elapsed)
+}
+
+/// The instant decay is measured from: the last decay, else the chunk's timestamp.
+fn decay_base(chunk: &crate::storage::Chunk) -> u64 {
+    chunk.last_decay.unwrap_or(chunk.timestamp)
 }
 
 /// Auto-promote chunk to persistent if access_count meets threshold.
@@ -220,6 +225,13 @@ pub async fn run_decay(
                 debug!("Failed to mark chunk {} as persistent: {}", chunk.id, e);
                 // fall through to normal decay
             }
+        }
+
+        // Stamped later than the clock (clock stepped back, data from another
+        // host): no time has passed for it yet, so leave it as it is.
+        if decay_base(&chunk) > now {
+            debug!("Skipping future-stamped chunk: {}", chunk.id);
+            continue;
         }
 
         let new_score = compute_new_score(config, &chunk, now);
@@ -457,6 +469,64 @@ mod tests {
                 fragment: None,
                 extra: Default::default(),
             }
+        }
+
+        /// A chunk stamped later than the clock (clock stepped back, data from
+        /// another host, a fixed evaluation clock set ahead) has a decay age of
+        /// zero: the cycle neither marks it dormant nor rewrites it.
+        #[tokio::test]
+        async fn future_stamped_chunk_is_left_as_it_is() {
+            let tmp = TempDir::new().expect("tempdir");
+            let store =
+                Arc::new(RocksDbStore::open(tmp.path(), &make_config()).expect("open store"));
+            let mut chunk = make_chunk("chunk-future", 0);
+            chunk.timestamp = crate::timefmt::now_secs() + 86_400;
+            store.store_chunk(&chunk).expect("store chunk");
+            let key = format!("chunk:L{}:{}", chunk.level, chunk.id);
+            let before = store.get(key.as_bytes()).expect("get").expect("row");
+
+            let report = run_decay(
+                Arc::clone(&store),
+                &decay_config_auto_off(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("run_decay ok");
+
+            assert_eq!(report.dormant_count, 0);
+            let after = store
+                .get_chunk("chunk-future")
+                .expect("get")
+                .expect("exists");
+            assert!(!after.dormant, "a future-stamped chunk must not go dormant");
+            assert_eq!(after.score, 1.0);
+            assert_eq!(
+                store.get(key.as_bytes()).expect("get").as_deref(),
+                Some(before.as_slice()),
+                "the stored row is untouched this cycle"
+            );
+        }
+
+        /// The scoring itself treats a future base as age zero.
+        #[test]
+        fn a_future_decay_base_keeps_the_score() {
+            let mut chunk = make_chunk("chunk-future-base", 0);
+            chunk.last_decay = Some(10_000);
+            let score = super::super::compute_new_score(&decay_config_auto_off(), &chunk, 6_400);
+            assert_eq!(score, chunk.score);
+        }
+
+        /// What release builds did before the fix: the unchecked `now - last_decay`
+        /// wrapped to an age of about 2^64 seconds. The same age, reached
+        /// without overflow, scores the chunk below the dormant threshold.
+        #[test]
+        fn a_wrapped_decay_age_scores_below_the_dormant_threshold() {
+            let mut chunk = make_chunk("chunk-wrapped", 0);
+            chunk.last_decay = Some(0);
+            let wrapped_now = 0u64.wrapping_sub(3_600); // = now - (now + 3600) wrapped
+            let cfg = decay_config_auto_off();
+            let score = super::super::compute_new_score(&cfg, &chunk, wrapped_now);
+            assert!(score < cfg.dormant_threshold, "{score}");
         }
 
         #[tokio::test]
