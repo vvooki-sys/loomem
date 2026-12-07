@@ -411,7 +411,7 @@ pub async fn get_or_generate_profile(
                 debug!(
                     "Returning cached profile for stream {} (age: {}s)",
                     stream,
-                    now_secs() - cached.generated_at
+                    now_secs().saturating_sub(cached.generated_at)
                 );
                 return Ok(cached);
             }
@@ -488,3 +488,7 @@ fn now_secs() -> u64 {
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+#[path = "profile_cache_tests.rs"]
+mod cache_tests;
