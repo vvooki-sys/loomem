@@ -114,6 +114,26 @@ pub(crate) fn ensure_stream_access(
         })
 }
 
+/// Ownership rule of the by-id delete and read routes for a non-admin
+/// caller: true when chunk `id` is in the caller's own stream or does not
+/// exist; false when it is in another stream or cannot be read (its owner
+/// is then unknown). Admins are not checked, so their answers stay as they
+/// were.
+pub(crate) fn owns_or_missing(
+    state: &crate::AppState,
+    auth: &crate::auth::AuthContext,
+    id: &str,
+) -> bool {
+    if auth.is_admin {
+        return true;
+    }
+    match state.store.get_chunk(id) {
+        Ok(Some(chunk)) => chunk.stream == auth.stream_id,
+        Ok(None) => true,
+        Err(_) => false,
+    }
+}
+
 /// Refuse (403) a write by a caller whose key is shared-scope and whose role
 /// may not write there — the rule `POST /v1/store` applies.
 pub(crate) fn ensure_shared_write(auth: &crate::auth::AuthContext) -> Result<(), AppError> {

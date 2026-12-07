@@ -271,15 +271,12 @@ pub async fn delete_handler(
     }
 
     // Validate chunk ownership — users can only delete their own chunks
-    if !auth.is_admin {
-        if let Ok(Some(chunk)) = state.store.get_chunk(&payload.id) {
-            if chunk.stream != auth.stream_id {
-                tracing::warn!(target: "audit", "DELETE denied: user={} chunk={} owned_by={}", log_id_prefix(user), payload.id, chunk.stream);
-                return Err(AppError::BadRequest(
-                    "Access denied: chunk belongs to another stream".into(),
-                ));
-            }
-        }
+    // (a chunk that cannot be read has no known owner and is refused too).
+    if !super::owns_or_missing(&state, &auth, &payload.id) {
+        tracing::warn!(target: "audit", "DELETE denied: user={} chunk={} (another stream or unreadable)", log_id_prefix(user), payload.id);
+        return Err(AppError::BadRequest(
+            "Access denied: chunk belongs to another stream".into(),
+        ));
     }
 
     // AUDIT LOG
@@ -418,16 +415,12 @@ pub async fn api_delete_memory_handler(
         ));
     }
 
-    // Validate chunk ownership
-    if !auth.is_admin {
-        if let Ok(Some(chunk)) = state.store.get_chunk(&id) {
-            if chunk.stream != auth.stream_id {
-                return Err((
-                    StatusCode::FORBIDDEN,
-                    Json(serde_json::json!({"error": "access denied"})),
-                ));
-            }
-        }
+    // Validate chunk ownership (an unreadable chunk has no known owner).
+    if !super::owns_or_missing(&state, &auth, &id) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "access denied"})),
+        ));
     }
 
     // AUDIT LOG

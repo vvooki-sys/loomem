@@ -187,6 +187,41 @@ fn enforce_purge_rbac(
     Ok(())
 }
 
+/// Read the purge target and apply [`enforce_purge_rbac`]. A target the
+/// store cannot read has no known owner: a non-admin caller is refused (and
+/// the row kept); an admin still purges it, which is the repair path for an
+/// undecodable row.
+fn read_purge_target(
+    store: &RocksDbStore,
+    auth: &AuthContext,
+    id: &str,
+    actor_label: &str,
+) -> Result<Option<Chunk>, AppError> {
+    let chunk = match store.get_chunk(id) {
+        Ok(chunk) => chunk,
+        Err(_) if !auth.is_admin => {
+            // Shared-scope role rule first, as for a readable chunk.
+            enforce_purge_rbac(auth, None, id, actor_label)?;
+            tracing::warn!(
+                target: "audit",
+                "PURGE denied: user={} chunk={} unreadable",
+                actor_label, id
+            );
+            return Err(AppError::BadRequest(
+                "Access denied: chunk belongs to another stream".into(),
+            ));
+        }
+        Err(_) => None,
+    };
+    enforce_purge_rbac(
+        auth,
+        chunk.as_ref().map(|c| c.stream.as_str()),
+        id,
+        actor_label,
+    )?;
+    Ok(chunk)
+}
+
 /// `POST /v1/purge/:id` — user-triggered single-chunk hard-purge (cycle/135).
 ///
 /// RBAC:
@@ -222,9 +257,8 @@ pub async fn api_purge_memory_handler(
     // Single read: capture both the owner stream (for RBAC) and the chunk
     // snapshot (for skipped_soft) to avoid a second get_chunk probe inside
     // hard_delete_memory_fully.
-    let existing_chunk = state.store.get_chunk(&id).ok().flatten();
+    let existing_chunk = read_purge_target(&state.store, &auth, &id, &actor_label)?;
     let chunk_owner_stream = existing_chunk.as_ref().map(|c| c.stream.clone());
-    enforce_purge_rbac(&auth, chunk_owner_stream.as_deref(), &id, &actor_label)?;
 
     let intent_seq = if let Some(ref ilog) = state.intent_log {
         let mut log = ilog.lock().await;

@@ -147,16 +147,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     free-form tag before), and serves its response cache to admins only.
   - `scope=shared` (`GET /api/dashboard/memory`, `POST /v1/search`) needs a
     membership on the shared stream, as MCP requires.
+  - A chunk the store cannot read has no known owner: `POST /v1/purge/{id}`,
+    `POST /v1/delete`, `DELETE /api/memories/{id}` and
+    `GET /v1/memory-chain/{id}` refuse a non-admin caller for it, with the
+    route's own ownership refusal, and keep the row. An admin gets the same
+    answer as before, so an admin can still purge an unreadable row.
   - Not covered: instance-wide diagnostic counters (LLM failure counts,
     undecodable rows, association clusters) stay visible in
     `GET /v1/my/stream-stats` and the MCP `memory_status` and `memory_stats`
     tools; `DELETE /mcp` ends any MCP session whose id the caller knows; and
-    some existing ownership checks (`POST /v1/delete`,
-    `DELETE /api/memories/{id}`, `POST /v1/purge/{id}`, MCP `memory_history`
-    and `memory_delete`) still proceed when the chunk cannot be read.
-  - A new test drives a non-admin caller over every route of the route
-    snapshot and every MCP tool, over an index that holds other streams'
-    chunks, and fails for a route added without an authority decision.
+    MCP `memory_history` and `memory_delete` answer an error, not a refusal,
+    when the chunk cannot be read (the row is kept).
+  - A new test drives a non-admin caller over every protected route and
+    every MCP tool, over an index that holds other streams' chunks, and
+    fails for a route added without an authority decision.
 
 ## [0.6.0] - 2026-12-01
 
