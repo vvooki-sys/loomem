@@ -80,7 +80,7 @@ enum Effect {
     Stored(&'static str, &'static str),
     /// This chunk is gone or marked deleted.
     Deleted(&'static str),
-    /// A refusal: the whole keyspace is unchanged.
+    /// A refusal: the default column family is unchanged.
     Unchanged,
 }
 
@@ -272,7 +272,8 @@ async fn run_mix(app: &axum::Router, sid: &str, op: &Op, want: Want) -> Result<(
     }
 }
 
-/// Whether the store shows `effect`; `before` is the keyspace before the call.
+/// Whether the store shows `effect`; `before` is the default column family
+/// before the call.
 fn effect_holds(state: &AppState, effect: Effect, before: &[(Vec<u8>, Vec<u8>)]) -> bool {
     match effect {
         Effect::Unchanged => before == stored_rows(state).as_slice(),
@@ -316,7 +317,7 @@ async fn stored_rows_cover_the_chunk_rows() {
         .iter()
         .filter(|(k, _)| k.starts_with(b"chunk:"))
         .count();
-    assert!(chunks >= 4, "chunk rows missing from the keyspace scan");
+    assert!(chunks >= 4, "chunk rows missing from the scan");
     assert!(rows.len() > chunks, "only chunk rows were scanned");
 }
 
