@@ -230,7 +230,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
       with `refresh` (regenerates the profile or manifest with a model call;
       an ordinary `memory_profile` call and `POST /v1/context-pack`
       regenerate it too when the cached one is missing, expired or marked
-      stale by a write), and `DELETE /mcp`.
+      stale by a newly stored memory), and `DELETE /mcp`.
     - Where the role comes from: REST uses the caller's global role and
       primary stream; MCP uses the membership role when a call names a
       `stream` and the global role otherwise, so a caller whose global role
@@ -239,8 +239,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A new test drives seven callers (a private-scope and a shared-scope
     Reader, Writer and Admin-role caller, and an admin) over every protected
     route and every MCP tool, plus callers with memberships of mixed scope or
-    role, and checks that a refused request leaves the whole stored keyspace
-    as it was.
+    role, and checks that a refused request leaves every row of the default
+    column family as it was.
 
 ## [0.6.0] - 2026-12-01
 

@@ -8,8 +8,8 @@
 //! needs the Admin role; a private-scope key is not limited by role (the
 //! rules of `UserRole`, `POST /v1/store` and the MCP dispatcher). Every
 //! protected route and every MCP tool needs an explicit expectation for each
-//! of the callers, and a refused request must leave every stored row (the
-//! whole keyspace) as it was. Callers with memberships of mixed scope or
+//! of the callers, and a refused request must leave every row of the default
+//! column family as it was. Callers with memberships of mixed scope or
 //! role are pinned in the child module `memberships`.
 //!
 //! Requests name the caller's own stream and own chunks, so the role rule is
@@ -556,7 +556,7 @@ fn role_cases() -> Vec<RoleCase> {
     ]
 }
 
-/// Every stored row (the whole keyspace, not only chunk rows), to show a
+/// Every row of the default column family (not only chunk rows), to show a
 /// refused request changed nothing.
 fn stored_rows(state: &AppState) -> Vec<(Vec<u8>, Vec<u8>)> {
     state

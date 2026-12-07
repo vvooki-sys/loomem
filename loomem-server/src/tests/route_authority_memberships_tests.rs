@@ -240,7 +240,8 @@ async fn mixed_memberships_are_decided_as_today() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The comparison of the whole keyspace really covers the stored chunks.
+/// The comparison of the default column family really covers the stored
+/// chunks.
 #[tokio::test]
 async fn stored_rows_cover_the_chunk_rows() {
     let (_, state) = mix_app(caller(0)).await;
