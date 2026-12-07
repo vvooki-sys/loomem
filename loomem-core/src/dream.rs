@@ -625,9 +625,8 @@ fn build_dream_text_doc(chunk: &Chunk) -> TextDocument {
         .extraction_meta
         .as_ref()
         .and_then(|m| m.event_date.as_ref())
-        .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-        .and_then(|d| d.and_hms_opt(12, 0, 0))
-        .map(|dt| dt.and_utc().timestamp());
+        .and_then(|d| crate::timefmt::parse_ymd_dashed(d))
+        .and_then(|d| crate::timefmt::date_at_hms_unix(d, 12, 0, 0));
 
     TextDocument {
         id: chunk.id.clone(),
@@ -726,10 +725,11 @@ fn now_secs() -> u64 {
 }
 
 fn parse_date(date_str: &str) -> Option<u64> {
-    chrono::NaiveDate::parse_from_str(date_str, "%Y-%m-%d")
-        .ok()
-        .and_then(|d| d.and_hms_opt(0, 0, 0))
-        .map(|dt| dt.and_utc().timestamp() as u64)
+    crate::timefmt::parse_ymd_dashed(date_str)
+        .and_then(|d| crate::timefmt::date_at_hms_unix(d, 0, 0, 0))
+        // truncation intentional: keeps the former `timestamp() as u64`; a
+        // pre-1970 date wraps exactly as it did before this module existed.
+        .map(|ts| ts as u64)
 }
 
 #[cfg(test)]

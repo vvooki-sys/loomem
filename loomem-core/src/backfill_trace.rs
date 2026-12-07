@@ -17,14 +17,14 @@ pub struct TraceLog {
 
 impl TraceLog {
     pub fn new(dir: &str) -> Self {
-        let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        let date = crate::timefmt::today();
         let path = PathBuf::from(dir).join(format!("backfill-{}.jsonl", date));
         Self { path }
     }
 
     pub fn emit(&self, event: &'static str, data: serde_json::Value) {
         let entry = TraceEvent {
-            ts: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            ts: crate::timefmt::now_rfc3339_millis_z(),
             event,
             data,
         };

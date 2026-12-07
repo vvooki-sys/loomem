@@ -53,12 +53,12 @@ pub struct FusionParams {
 }
 
 impl FusionParams {
-    /// Production defaults: `now = chrono::Utc::now().timestamp()`,
+    /// Production defaults: `now` = current unix seconds,
     /// `tau = 30 days`, `k = 60`.
     #[must_use]
     pub fn now_default() -> FusionParams {
         FusionParams {
-            now_ts: chrono::Utc::now().timestamp(),
+            now_ts: crate::timefmt::now().0,
             recency_tau_days: recency::DEFAULT_TAU_DAYS,
             rrf_k: RRF_K,
         }

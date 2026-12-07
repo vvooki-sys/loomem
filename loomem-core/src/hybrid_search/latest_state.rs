@@ -157,11 +157,11 @@ fn ingest_date(chunk: &Chunk) -> Option<&str> {
 /// formatting the parsed date must give the input back, so `2025-1-5` or a
 /// padded value is rejected).
 fn day_start_unix(date: &str) -> Option<u64> {
-    let parsed = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
-    if parsed.format("%Y-%m-%d").to_string() != date {
+    let parsed = crate::timefmt::parse_ymd_dashed(date)?;
+    if crate::timefmt::date_ymd(parsed)? != date {
         return None;
     }
-    let seconds = parsed.and_hms_opt(0, 0, 0)?.and_utc().timestamp();
+    let seconds = crate::timefmt::date_at_hms_unix(parsed, 0, 0, 0)?;
     u64::try_from(seconds).ok()
 }
 

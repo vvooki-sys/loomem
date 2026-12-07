@@ -1267,13 +1267,8 @@ impl TantivyIndex {
                 .extraction_meta
                 .as_ref()
                 .and_then(|m| m.event_date.as_ref())
-                .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-                .map(|d| {
-                    d.and_hms_opt(12, 0, 0)
-                        .expect("valid static HMS")
-                        .and_utc()
-                        .timestamp()
-                });
+                .and_then(|d| crate::timefmt::parse_ymd_dashed(d))
+                .and_then(|d| crate::timefmt::date_at_hms_unix(d, 12, 0, 0));
 
             let doc = TextDocument {
                 id: chunk.id.clone(),
