@@ -318,15 +318,49 @@ fn all_failed(count: usize, reason: &str) -> Vec<Result<Vec<f32>>> {
 mod tests {
     use super::*;
 
-    /// The LLM settings of every worker fixture below.
-    fn fixture_llm_config() -> LlmConfig {
-        crate::test_no_model_key::llm_config()
+    /// The HTTP client and LLM settings a worker fixture hands to the worker,
+    /// checked on the very value handed on. Fixtures reach the worker only
+    /// through [`spawn_fixture_worker`] and [`flush_fixture_batch`], which
+    /// pass this value on unchanged, so no fixture can give the worker a
+    /// config the guard did not see.
+    fn checked_fixture_provider() -> (reqwest::Client, LlmConfig) {
+        let llm = crate::test_no_model_key::llm_config();
+        let found = crate::test_no_model_key::violations(&llm);
+        assert_eq!(
+            found,
+            Vec::<String>::new(),
+            "worker fixture sees a model key"
+        );
+        (reqwest::Client::new(), llm)
     }
 
+    /// `spawn_worker` with the checked fixture provider and no local model.
+    fn spawn_fixture_worker(
+        store: Arc<RocksDbStore>,
+        config: EmbeddingQueueConfig,
+    ) -> EmbeddingQueue {
+        let (client, llm) = checked_fixture_provider();
+        spawn_worker(store, client, llm, config, None)
+    }
+
+    /// `flush_batch` with the checked fixture provider and a local model.
+    #[cfg(feature = "local-embeddings")]
+    async fn flush_fixture_batch(
+        batch: &mut Vec<EmbedRequest>,
+        store: &RocksDbStore,
+        embedder: LocalEmbedder,
+    ) {
+        let (client, llm) = checked_fixture_provider();
+        flush_batch(batch, store, &client, &llm, &Some(Arc::new(embedder))).await;
+    }
+
+    /// The worker's OpenAI embedding path reads the legacy key
+    /// (`get_api_key`); with the fixture provider it resolves none.
     #[test]
     fn worker_fixtures_cannot_see_a_model_key() {
-        let found = crate::test_no_model_key::violations(&fixture_llm_config());
-        assert_eq!(found, Vec::<String>::new());
+        let (_, llm) = checked_fixture_provider();
+        assert!(llm.get_api_key().is_none());
+        assert!(!llm.completions_key_present());
     }
 
     /// A zero batch size or flush interval is clamped to 1 before the worker
@@ -406,16 +440,13 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let ids = ["pending-1", "pending-2", "pending-3"];
         let store = queued_store(temp.path(), &ids);
-        let queue = spawn_worker(
+        let queue = spawn_fixture_worker(
             store,
-            reqwest::Client::new(),
-            fixture_llm_config(),
             EmbeddingQueueConfig {
                 batch_size: 50,
                 flush_interval_secs: 3600,
                 queue_capacity: 8,
             },
-            None,
         );
         for id in ids {
             queue
@@ -490,14 +521,7 @@ mod tests {
             })
             .collect();
 
-        flush_batch(
-            &mut batch,
-            &store,
-            &reqwest::Client::new(),
-            &fixture_llm_config(),
-            &Some(Arc::new(embedder)),
-        )
-        .await;
+        flush_fixture_batch(&mut batch, &store, embedder).await;
 
         assert!(batch.is_empty(), "flush must drain the batch");
         for id in ["short-1", "short-2", "long-3", "short-4", "short-5"] {
