@@ -387,7 +387,7 @@ async fn dream_run_exclusive(
             .authorize(client.post(next_subject_endpoint(&provider)?))
             .header("Content-Type", "application/json")
             .json(&request_body)
-            .timeout(Duration::from_secs(30));
+            .timeout(provider.background_timeout(Duration::from_secs(30)));
         let response = match provider
             .send_chat(request, "dream", &dream_config.model)
             .await

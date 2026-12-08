@@ -211,6 +211,9 @@ tcp_keepalive_secs = 30       # TCP keep-alive probe interval for pooled connect
 #   max_completion_tokens = true   # send the output cap as max_completion_tokens, not max_tokens
 #   completion_tokens_floor = 0    # raise any per-call output cap below this value (0 = unchanged)
 #   reasoning_effort = "low"       # none | minimal | low | medium | high | xhigh | max
+#   timeout_floor_secs = 0         # raise the timeout of background calls (extraction, NER,
+#                                  # compression, profile, dream, …) to at least this (0 = unchanged);
+#                                  # keep [worker.consolidation] timeout_secs above it
 # The reasoning_effort list is the union of values the Chat Completions
 # reference documents; a given model may reject part of it with a 400
 # (gpt-6-luna accepts none | low | medium | high | xhigh and rejects
@@ -249,6 +252,9 @@ completion_tokens_floor = 2000
 
 # [llm.providers.ollama]
 # base_url = "http://localhost:11434/v1"
+# # A small model on CPU can need minutes per background call, more than
+# # the call sites' own timeouts.
+# timeout_floor_secs = 300
 #
 # [llm.providers.openrouter]
 # base_url = "https://openrouter.ai/api/v1"
@@ -466,7 +472,8 @@ schedule_enabled = true          # periodic dream pass over all active streams (
                                  # Code default is false: configs written before this key existed stay on-demand until you add it.
 schedule_interval_secs = 86400   # default once a day; 3600..2592000 (1 h..30 d); editable at runtime via PUT /v1/dream/schedule
 schedule_timeout_secs = 3600     # soft deadline: no new stream is started after this many seconds (min 60);
-                                 # the stream in progress always finishes (each LLM call has its own 30 s timeout)
+                                 # the stream in progress always finishes (each LLM call has its own 30 s timeout,
+                                 # raised to the provider's timeout_floor_secs when that is larger)
 
 # Cycle/112: POST /v1/feedback — agent-supplied chunk ratings (write-only in v1).
 [feedback]

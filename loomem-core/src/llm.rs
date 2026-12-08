@@ -680,7 +680,7 @@ async fn request_compression(
             .authorize(client.post(url))
             .header("Content-Type", "application/json")
             .json(request_body)
-            .timeout(Duration::from_secs(30));
+            .timeout(provider.background_timeout(Duration::from_secs(30)));
         match provider.send_chat(request, "llm.compress", model).await {
             Ok(resp) if resp.status().is_success() => {
                 return parse_compression(resp, model, request_body.limit()).await;
@@ -791,7 +791,7 @@ pub async fn reflect(
         .chat_request(client)
         .header("Content-Type", "application/json")
         .json(&request_body)
-        .timeout(Duration::from_secs(60));
+        .timeout(provider.background_timeout(Duration::from_secs(60)));
     let resp = provider
         .send_chat(request, "llm.reflect", &config.compression_model)
         .await
@@ -979,6 +979,7 @@ mod tests {
                 max_completion_tokens: true,
                 completion_tokens_floor: 2000,
                 reasoning_effort: Some("low".into()),
+                timeout_floor_secs: 0,
             },
         };
         let body = CompletionRequest::new(&provider, "m", messages(), 500);

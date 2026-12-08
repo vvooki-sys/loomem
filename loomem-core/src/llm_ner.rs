@@ -117,7 +117,7 @@ pub async fn extract_entities_llm(
             .chat_request(client)
             .header("Content-Type", "application/json")
             .json(&body)
-            .timeout(std::time::Duration::from_secs(30));
+            .timeout(provider.background_timeout(std::time::Duration::from_secs(30)));
         let response = provider.send_chat(request, "llm_ner", model).await;
 
         match response {

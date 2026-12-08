@@ -43,6 +43,12 @@ pub struct ChatCapabilities {
     /// Added as `reasoning_effort` to every chat request when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
+    /// Raise the per-request timeout of the background call sites (those
+    /// whose caller can wait, see [`super::ResolvedProvider::background_timeout`])
+    /// to at least this many seconds. For a slow local model; `0` leaves the
+    /// timeouts unchanged. Does not change the request body.
+    #[serde(default)]
+    pub timeout_floor_secs: u64,
 }
 
 /// The output cap of one request after [`ChatCapabilities`] were applied.
@@ -256,6 +262,7 @@ mod tests {
             max_completion_tokens: true,
             completion_tokens_floor: 2000,
             reasoning_effort: Some("low".into()),
+            timeout_floor_secs: 0,
         };
         let after = caps.apply(body());
         assert_eq!(
@@ -290,6 +297,23 @@ mod tests {
             let err = caps.validate("p").expect_err(bad).to_string();
             assert!(err.starts_with("llm.providers.p.reasoning_effort"), "{err}");
         }
+    }
+
+    #[test]
+    fn timeout_floor_alone_leaves_the_body_untouched() {
+        let caps = ChatCapabilities {
+            timeout_floor_secs: 300,
+            ..ChatCapabilities::default()
+        };
+        assert!(!caps.is_default());
+        let before = body();
+        let after = caps.apply(before.clone());
+        assert_eq!(
+            serde_json::to_string(&after).unwrap(),
+            serde_json::to_string(&before).unwrap()
+        );
+        let parsed: ChatCapabilities = toml::from_str("timeout_floor_secs = 300\n").unwrap();
+        assert_eq!(parsed, caps);
     }
 
     #[test]

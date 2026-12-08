@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `[llm.providers.<name>] timeout_floor_secs` raises the per-request timeout
+  of the background LLM calls (knowledge extraction, entity NER, compression,
+  profile, dream, memory generator, reflect, manifest) to at least this
+  value, for a slow local model such as Ollama on CPU. The request-path
+  calls with a fallback (contradiction check, multi-query, rerank, semantic
+  context, content type, the event date of `memory_store`) keep their short
+  budgets. The default `0` changes nothing. The startup line shows
+  `timeout_floor=<n>s` when it is set. A consolidation pass stays bounded by
+  `[worker.consolidation] timeout_secs`, so set it above the floor.
 - `loomem-server` can be embedded in an application (the host) that
   authenticates requests itself. The `server` module exposes `build_state`,
   `BuiltState`, `api_router` (every API and MCP route with its layers and

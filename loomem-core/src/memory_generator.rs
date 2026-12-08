@@ -223,7 +223,7 @@ async fn llm_format_memory(
         0.3,
     );
 
-    let timeout = std::time::Duration::from_secs(60);
+    let timeout = provider.background_timeout(std::time::Duration::from_secs(60));
 
     debug!("Calling LLM to format memory (model: {})", model);
 
@@ -463,6 +463,7 @@ mod tests {
                 max_completion_tokens: true,
                 completion_tokens_floor: 0,
                 reasoning_effort: Some("low".into()),
+                timeout_floor_secs: 0,
             },
         };
         let body = CompletionRequest::new(&provider, "m", request_messages(), 4000, 0.3);
