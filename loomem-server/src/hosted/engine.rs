@@ -39,6 +39,16 @@ use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+fn scoped_tool_auth(context: &ScopeContext) -> AuthContext {
+    AuthContext::single_stream(
+        context.scope.clone(),
+        UserRole::Admin,
+        KeyScope::Private,
+        Some(context.actor.clone()),
+        true,
+    )
+}
+
 struct ScopeEntry {
     context: ScopeContext,
     runtime: ScopeRuntime,
@@ -297,13 +307,7 @@ impl SharedEngine {
             name,
             args,
             stream: context.scope.clone(),
-            auth: AuthContext::single_stream(
-                context.scope.clone(),
-                UserRole::Admin,
-                KeyScope::Private,
-                Some(context.actor.clone()),
-                true,
-            ),
+            auth: scoped_tool_auth(&context),
             failpoint: failpoint.map(str::to_owned),
             hold,
         };
@@ -682,6 +686,18 @@ fn copy_entry(entry: &std::fs::DirEntry, destination: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_tool_auth_builds_one_consistent_membership() {
+        let context = ScopeContext {
+            actor: "actor".into(),
+            scope: "scope".into(),
+            epoch: 7,
+        };
+        let auth = scoped_tool_auth(&context);
+        assert_eq!(auth.memberships.len(), 1);
+        assert_eq!(crate::auth::context_is_well_formed(&auth), Ok(()));
+    }
 
     #[test]
     fn job_identity_contains_complete_context() {

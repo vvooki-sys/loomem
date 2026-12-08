@@ -466,6 +466,58 @@ async fn external_non_admin_context_is_held_to_its_memberships_on_mcp() {
     );
 }
 
+/// Memberships on streams other than the primary one are not compared with
+/// the global role, so this context is admitted. With the admin flag, REST
+/// acts on such a stream with the global role and scope, MCP with the
+/// membership's role and source (documented as not covered on
+/// `AuthMode::External`); this pins today's answers.
+#[tokio::test]
+async fn external_admin_context_other_stream_membership_is_decided_as_today() {
+    const SECOND: &str = "host_second_stream";
+    let (external, state) = external_router();
+    let mut ctx = host_context(HOST_STREAM);
+    ctx.memberships.push(StreamMembership {
+        stream_id: SECOND.to_string(),
+        role: UserRole::Reader,
+        source: KeyScope::Shared,
+    });
+    assert_eq!(crate::auth::context_is_well_formed(&ctx), Ok(()));
+    let host = host_app(external, ctx);
+    let in_second = |content: &str| {
+        state
+            .store
+            .get_all_chunks()
+            .expect("all chunks")
+            .iter()
+            .any(|c| c.stream == SECOND && c.content == content)
+    };
+
+    let rest = "Stored on the second stream over REST.";
+    let (status, body) = send(
+        host.clone(),
+        request(
+            Method::POST,
+            "/v1/store",
+            None,
+            &json!({"content": rest, "stream": SECOND}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert!(in_second(rest));
+
+    let sid = mcp_session(&host).await;
+    let mcp = "Stored on the second stream over MCP.";
+    let call = json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "memory_store",
+                   "arguments": {"content": mcp, "stream": SECOND}}
+    });
+    let (body, _) = mcp_call(&host, call, Some(&sid)).await;
+    assert_eq!(body["result"]["isError"], json!(true), "{body}");
+    assert!(!in_second(mcp));
+}
+
 // ── The route-authority table, end to end in External mode ─────────────
 
 use super::route_authority as authority;

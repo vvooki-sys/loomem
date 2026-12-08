@@ -63,18 +63,58 @@ async fn external_mode_holds_shared_scope_roles_on_every_mcp_tool() {
 }
 
 /// The mixed-membership table (callers whose memberships differ from their
-/// key in scope or role) through the External router: the same answer per
-/// case, and the same effect on the store.
+/// key in scope or role) through the External router. Cases (a) and (b)
+/// differ only on a second stream, which the boundary does not compare:
+/// the same answer per case, and the same effect on the store. Case (c)
+/// holds a Reader membership on its own stream under a global Admin role,
+/// which External refuses as inconsistent: 500 for each of its operations,
+/// before any session exists, with no stored row changed.
 #[tokio::test]
 async fn external_mode_holds_mixed_membership_decisions() {
-    use roles::memberships::{effect_holds, mcp_session, mix_app, mix_cases, run_mix};
+    use roles::memberships::{effect_holds, mcp_session, mix_app, mix_cases, run_mix, Op};
+    let (mut admitted, mut refused) = (0, 0);
     let mut failures = Vec::new();
     for c in mix_cases() {
         let (_, state) = mix_app((c.caller)()).await;
         let external = api_router(state.clone(), AuthMode::External).expect("external router");
         let app = host_app(external, (c.caller)());
-        let sid = mcp_session(&app).await;
         let before = roles::stored_rows(&state);
+        if c.label.starts_with("c:") {
+            refused += 1;
+            assert_eq!(
+                crate::auth::context_is_well_formed(&(c.caller)()),
+                Err("own_membership_role"),
+                "{}",
+                c.label
+            );
+            let req = match &c.op {
+                Op::Rest(route, uri, body) => {
+                    let method = route.split_once(' ').expect("METHOD /path").0;
+                    let method = Method::from_bytes(method.as_bytes()).expect("method");
+                    request(method, uri, None, body)
+                }
+                Op::Mcp(tool, args) => request(
+                    Method::POST,
+                    "/mcp",
+                    None,
+                    &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                            "params": {"name": tool, "arguments": args}}),
+                ),
+            };
+            let (status, body) = send(app, req).await;
+            if status != StatusCode::INTERNAL_SERVER_ERROR {
+                failures.push(format!(
+                    "{}: expected 500, got {status} {}",
+                    c.label,
+                    String::from_utf8_lossy(&body)
+                ));
+            } else if before != roles::stored_rows(&state) {
+                failures.push(format!("{}: refused but stored rows changed", c.label));
+            }
+            continue;
+        }
+        admitted += 1;
+        let sid = mcp_session(&app).await;
         if let Err(why) = run_mix(&app, &sid, &c.op, c.want).await {
             failures.push(format!("{}: {why}", c.label));
         } else if !effect_holds(&state, c.effect, &before) {
@@ -82,6 +122,32 @@ async fn external_mode_holds_mixed_membership_decisions() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!((admitted, refused), (6, 5), "cases (a)+(b) and (c)");
+}
+
+/// An inconsistent context is refused before MCP opens a session: the
+/// `initialize` call itself gets 500.
+#[tokio::test]
+async fn external_mode_refuses_mcp_initialize_for_inconsistent_context() {
+    // Caller 0 is a private-scope Writer with one membership, on its own
+    // stream; give that membership the other source.
+    let mut ctx = roles::caller(0);
+    assert_eq!(ctx.scope, KeyScope::Private);
+    ctx.memberships[0].source = KeyScope::Shared;
+    assert_eq!(
+        crate::auth::context_is_well_formed(&ctx),
+        Err("own_membership_source")
+    );
+    let (_, state) = roles::roles_app(0).await;
+    let external = api_router(state.clone(), AuthMode::External).expect("external router");
+    let app = host_app(external, ctx);
+    let before = roles::stored_rows(&state);
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                   "clientInfo": {"name": "external-consistency-test", "version": "0"}}});
+    let (status, body) = send(app, request(Method::POST, "/mcp", None, &init)).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body:?}");
+    assert_eq!(before, roles::stored_rows(&state));
 }
 
 /// The two cases a review of this mode found, spelled out: a shared-scope
