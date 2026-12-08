@@ -45,7 +45,10 @@ fn shared_writer_shared_reader() -> AuthContext {
 }
 
 /// (c) No admin flag, global role Admin, but a Reader membership on its own
-/// stream.
+/// stream. The External router refuses this context with 500
+/// (`own_membership_role`), so only the in-process router, which takes a
+/// context without the boundary check, still reaches the decisions pinned
+/// below.
 fn admin_role_reader_membership() -> AuthContext {
     AuthContext {
         stream_id: OWN.to_string(),
@@ -186,7 +189,7 @@ pub(in crate::tests) fn mix_cases() -> Vec<MixCase> {
         ),
         // (c) REST and MCP disagree here; this pins current behaviour, not a
         // design: the global role decides without `stream`, the membership
-        // role with it.
+        // role with it. External refuses the context at the boundary.
         mix(
             "c: REST delete of an own chunk",
             c,

@@ -35,11 +35,15 @@ pub struct StreamMembership {
 pub struct AuthContext {
     pub stream_id: String,
     pub user_id: Option<String>,
-    pub is_admin: bool, // kept for backward compat — true if role is any admin
+    /// Instance administration granted independently of stream role.
+    pub is_admin: bool,
     pub role: UserRole,
     pub scope: KeyScope,
-    /// All streams the caller currently has access to. Invariant: always
-    /// contains an entry whose `stream_id` matches `self.stream_id`.
+    /// All streams the caller currently has access to. In External mode this
+    /// contains exactly one entry whose `stream_id` matches `self.stream_id`,
+    /// and that entry's `role` and `source` equal `self.role` and
+    /// `self.scope`; no stream id appears twice. [`Self::single_stream`]
+    /// builds a context that satisfies these requirements.
     pub memberships: Vec<StreamMembership>,
 }
 
@@ -138,7 +142,8 @@ pub async fn auth_middleware(mut request: Request, next: Next) -> Result<Respons
 /// never reads the `Authorization` header and never creates a context of
 /// its own. A request without a context is refused with 401 and logged only
 /// at DEBUG (the host logs its own authentication failures). An attached
-/// context that is malformed (see [`context_is_well_formed`]) is a bug in
+/// context that is malformed or inconsistent (see [`context_is_well_formed`];
+/// the ERROR line's `check` field names the failed check) is a bug in
 /// the host, not an unauthenticated caller: it is refused with 500 and
 /// logged at ERROR.
 pub(crate) async fn require_auth_context_middleware(
@@ -164,12 +169,28 @@ pub(crate) async fn require_auth_context_middleware(
     Ok(next.run(request).await)
 }
 
-/// Check an [`AuthContext`] that came from outside the server: every stream
-/// id passes [`is_valid_stream_id`] (ids become storage key components), a
-/// `user_id`, when set, passes the same key-component rule (it keys the
-/// audit log written on purge, `audit:{user_id}:…`), and `memberships`
-/// contains `stream_id` (the documented invariant). On failure returns the
-/// name of the failed check.
+/// Check an [`AuthContext`] that came from outside the server. On failure
+/// returns the name of the first failed check, in this order:
+///
+/// 1. `stream_id` — the primary stream id passes [`is_valid_stream_id`]
+///    (ids become storage key components);
+/// 2. `user_id` — a `user_id`, when set, passes the same key-component rule
+///    (it keys the audit log written on purge, `audit:{user_id}:…`);
+/// 3. `membership_stream_id` — every membership's stream id passes it too;
+/// 4. `memberships_missing_stream_id` — `memberships` contains `stream_id`
+///    (the documented invariant);
+/// 5. `duplicate_membership_stream_id` — no stream id appears in
+///    `memberships` more than once, for any stream (a per-stream decision
+///    takes the first matching entry, so a duplicate would make it depend on
+///    the order of the list);
+/// 6. `own_membership_role` — the membership on the primary stream carries
+///    the context's global `role`;
+/// 7. `own_membership_source` — the membership on the primary stream carries
+///    the context's global `scope` as its `source`.
+///
+/// Checks 6 and 7 give REST and MCP the same role and scope inputs for
+/// primary-stream decisions. The host chooses `is_admin` independently
+/// and assigns any role and source to memberships on other streams.
 pub(crate) fn context_is_well_formed(ctx: &AuthContext) -> Result<(), &'static str> {
     if !is_valid_stream_id(&ctx.stream_id) {
         return Err("stream_id");
@@ -188,10 +209,31 @@ pub(crate) fn context_is_well_formed(ctx: &AuthContext) -> Result<(), &'static s
     {
         return Err("membership_stream_id");
     }
-    if !ctx.memberships.iter().any(|m| m.stream_id == ctx.stream_id) {
+    let Some(own) = ctx
+        .memberships
+        .iter()
+        .find(|m| m.stream_id == ctx.stream_id)
+    else {
         return Err("memberships_missing_stream_id");
+    };
+    if ctx.memberships.len() > 1 && has_duplicate_memberships(&ctx.memberships) {
+        return Err("duplicate_membership_stream_id");
+    }
+    // With duplicates refused, `own` is the only entry for the primary stream.
+    if own.role != ctx.role {
+        return Err("own_membership_role");
+    }
+    if own.source != ctx.scope {
+        return Err("own_membership_source");
     }
     Ok(())
+}
+
+fn has_duplicate_memberships(memberships: &[StreamMembership]) -> bool {
+    let mut seen = std::collections::HashSet::with_capacity(memberships.len());
+    memberships
+        .iter()
+        .any(|m| !seen.insert(m.stream_id.as_str()))
 }
 
 /// Stream ids become RocksDB key components (e.g. `access:{stream}:…`) matched
@@ -439,6 +481,249 @@ mod tests {
             context_is_well_formed(&ctx),
             Err("memberships_missing_stream_id")
         );
+    }
+
+    const ROLES: [UserRole; 3] = [UserRole::Reader, UserRole::Writer, UserRole::Admin];
+    const SCOPES: [KeyScope; 2] = [KeyScope::Shared, KeyScope::Private];
+
+    /// Global `role`/`scope` from the arguments, own membership role `own`
+    /// with source equal to the scope.
+    fn ctx_with_own_role(
+        global: UserRole,
+        own: UserRole,
+        scope: KeyScope,
+        admin: bool,
+    ) -> AuthContext {
+        let mut ctx = AuthContext::single_stream("host_stream", global, scope, None, admin);
+        ctx.memberships[0].role = own;
+        ctx
+    }
+
+    /// The 18-row matrix (3 global roles × 3 own-membership roles × 2
+    /// scopes): the 12 off-diagonal rows are refused, the 6 diagonal rows are
+    /// accepted, and `is_admin` changes neither outcome.
+    #[test]
+    fn own_membership_role_matrix_refuses_12_and_accepts_6() {
+        let (mut refused, mut accepted) = (0, 0);
+        for global in ROLES {
+            for own in ROLES {
+                for scope in SCOPES {
+                    let expected = if global == own {
+                        accepted += 1;
+                        Ok(())
+                    } else {
+                        refused += 1;
+                        Err("own_membership_role")
+                    };
+                    for admin in [false, true] {
+                        let ctx = ctx_with_own_role(global, own, scope, admin);
+                        assert_eq!(
+                            context_is_well_formed(&ctx),
+                            expected,
+                            "global={global:?} own={own:?} scope={scope:?} is_admin={admin}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!((refused, accepted), (12, 6));
+    }
+
+    #[test]
+    fn own_membership_source_mismatch_is_refused_both_ways() {
+        for role in ROLES {
+            for (scope, source) in [
+                (KeyScope::Shared, KeyScope::Private),
+                (KeyScope::Private, KeyScope::Shared),
+            ] {
+                for admin in [false, true] {
+                    let mut ctx =
+                        AuthContext::single_stream("host_stream", role, scope, None, admin);
+                    ctx.memberships[0].source = source;
+                    assert_eq!(
+                        context_is_well_formed(&ctx),
+                        Err("own_membership_source"),
+                        "role={role:?} scope={scope:?} source={source:?} is_admin={admin}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn own_membership_role_is_reported_before_source() {
+        let mut ctx = ctx_with_own_role(UserRole::Admin, UserRole::Reader, KeyScope::Shared, true);
+        ctx.memberships[0].source = KeyScope::Private;
+        assert_eq!(context_is_well_formed(&ctx), Err("own_membership_role"));
+    }
+
+    #[test]
+    fn earlier_checks_win_over_own_membership_checks() {
+        // Inconsistent own membership in every case below; the earlier
+        // structural failure is still the one reported.
+        let base = || ctx_with_own_role(UserRole::Admin, UserRole::Reader, KeyScope::Shared, true);
+
+        let mut ctx = base();
+        ctx.stream_id = "access:evil".into();
+        assert_eq!(context_is_well_formed(&ctx), Err("stream_id"));
+
+        let mut ctx = base();
+        ctx.user_id = Some("a:b".into());
+        assert_eq!(context_is_well_formed(&ctx), Err("user_id"));
+
+        let mut ctx = base();
+        ctx.memberships.push(StreamMembership {
+            stream_id: "bad id".into(),
+            role: UserRole::Admin,
+            source: KeyScope::Shared,
+        });
+        assert_eq!(context_is_well_formed(&ctx), Err("membership_stream_id"));
+
+        let mut ctx = base();
+        ctx.memberships[0].stream_id = "other_stream".into();
+        assert_eq!(
+            context_is_well_formed(&ctx),
+            Err("memberships_missing_stream_id")
+        );
+
+        let mut ctx = base();
+        let dup = ctx.memberships[0].clone();
+        ctx.memberships.push(dup);
+        assert_eq!(
+            context_is_well_formed(&ctx),
+            Err("duplicate_membership_stream_id")
+        );
+    }
+
+    #[test]
+    fn duplicate_membership_stream_ids_are_refused_for_any_stream() {
+        let other = |role| StreamMembership {
+            stream_id: "other_stream".into(),
+            role,
+            source: KeyScope::Shared,
+        };
+
+        // Own stream listed twice: an identical copy, a disagreeing later copy
+        // (the first entry alone is consistent), and a disagreeing first copy.
+        let mut ctx = host_ctx("host_stream");
+        let same = ctx.memberships[0].clone();
+        ctx.memberships.push(same);
+        assert_eq!(
+            context_is_well_formed(&ctx),
+            Err("duplicate_membership_stream_id")
+        );
+
+        let mut ctx = host_ctx("host_stream");
+        let mut later = ctx.memberships[0].clone();
+        later.role = UserRole::Reader;
+        ctx.memberships.push(later);
+        assert_eq!(
+            context_is_well_formed(&ctx),
+            Err("duplicate_membership_stream_id")
+        );
+
+        let mut ctx = host_ctx("host_stream");
+        let mut first = ctx.memberships[0].clone();
+        first.role = UserRole::Reader;
+        ctx.memberships.insert(0, first);
+        assert_eq!(
+            context_is_well_formed(&ctx),
+            Err("duplicate_membership_stream_id")
+        );
+
+        // Another stream listed twice, identical or not.
+        for second in [UserRole::Writer, UserRole::Reader] {
+            let mut ctx = host_ctx("host_stream");
+            ctx.memberships.push(other(UserRole::Writer));
+            ctx.memberships.push(other(second));
+            assert_eq!(
+                context_is_well_formed(&ctx),
+                Err("duplicate_membership_stream_id"),
+                "second={second:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn memberships_on_other_streams_take_any_role_and_source() {
+        for global in ROLES {
+            for scope in SCOPES {
+                let mut ctx = AuthContext::single_stream("host_stream", global, scope, None, false);
+                let mut n = 0;
+                for role in ROLES {
+                    for source in SCOPES {
+                        n += 1;
+                        ctx.memberships.push(StreamMembership {
+                            stream_id: format!("other_stream_{n}"),
+                            role,
+                            source,
+                        });
+                    }
+                }
+                assert_eq!(
+                    context_is_well_formed(&ctx),
+                    Ok(()),
+                    "global={global:?} scope={scope:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn role_admin_without_admin_flag_is_accepted() {
+        for scope in SCOPES {
+            let ctx =
+                AuthContext::single_stream("host_stream", UserRole::Admin, scope, None, false);
+            assert_eq!(context_is_well_formed(&ctx), Ok(()), "scope={scope:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn stock_auth_middleware_builds_one_consistent_membership() {
+        async fn probe(axum::Extension(ctx): axum::Extension<AuthContext>) {
+            assert_eq!(ctx.memberships.len(), 1);
+            assert_eq!(context_is_well_formed(&ctx), Ok(()));
+        }
+
+        let stock = Router::new()
+            .route("/probe", get(probe))
+            .route_layer(axum::middleware::from_fn(auth_middleware));
+        for config in [None, Some(None), Some(Some("test-key"))] {
+            let mut request = req("/probe", config.flatten());
+            if let Some(admin_token) = config {
+                request.extensions_mut().insert(AuthConfig {
+                    admin_token: admin_token.map(str::to_owned),
+                });
+            }
+            let response = stock.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+    }
+
+    #[test]
+    fn single_stream_contexts_pass_every_check() {
+        for role in ROLES {
+            for scope in SCOPES {
+                for admin in [false, true] {
+                    let ctx = AuthContext::single_stream("host_stream", role, scope, None, admin);
+                    assert_eq!(ctx.memberships.len(), 1);
+                    assert_eq!(context_is_well_formed(&ctx), Ok(()));
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn external_layer_refuses_inconsistent_context_with_500() {
+        let mut request = req("/probe", None);
+        request.extensions_mut().insert(ctx_with_own_role(
+            UserRole::Admin,
+            UserRole::Reader,
+            KeyScope::Shared,
+            true,
+        ));
+        let resp = external_app().oneshot(request).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
     #[test]

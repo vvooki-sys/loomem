@@ -17,23 +17,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   resolves no token, mounts no OAuth routes and does not read the
   `Authorization` header; a protected route, MCP included, answers 401
   unless the host attached an `AuthContext` to the request; an attached
-  context that is malformed (an invalid stream or `user_id` key component,
-  or memberships that do not include its own stream) is refused with 500.
+  context that is malformed or inconsistent is refused with 500 and an
+  ERROR line on the `audit` target naming the failed check.
   Well formed means stream ids and `user_id` in the key alphabet (letters,
   digits, `_ - . @`, 1 to 128 bytes) and memberships that include the
-  context's own stream. Any well-formed context is accepted: its stream,
+  context's own stream. Consistent means no stream id listed twice in the
+  memberships, and a membership on the context's own stream with the
+  context's role and with its scope as source (`AuthContext::single_stream`
+  always builds such a context). The admin flag is independent of the
+  role, and memberships on other streams may carry any role and source.
+  Any well-formed, consistent context is accepted: its stream,
   memberships, role and admin flag are the host's decision, and every
   protected route checks the caller's authority against them (see the
   route authority and shared-scope role entries under Security, including
   what they leave as they are: instance-wide diagnostic counters,
   `DELETE /mcp` by session id, the error answer of MCP `memory_history` and
   `memory_delete` for an unreadable chunk, and the behaviours the
-  shared-scope role entry lists). Three limits the host must know. REST
-  decides by the context's global role and primary stream while MCP
-  decides by the membership role when a call names a `stream`, so a
-  context whose global role and membership role on its own stream differ
-  is decided differently by the two, and the host should attach contexts
-  where they agree. An ordinary profile read (`memory_profile`,
+  shared-scope role entry lists). Guarantee for the primary stream: REST
+  decides by the context's global role and scope while MCP decides by the
+  membership's role and source when a call names a `stream`; because an
+  inconsistent context is refused, both use the same role and scope inputs
+  for the primary stream. The guarantee applies to that stream. For a
+  caller without the admin flag, a
+  membership on another stream is reachable over MCP (decided by
+  that membership) but not over REST, except through the reads of
+  `POST /v1/ambient` and `scope=shared`; with the admin flag, REST acts on
+  any stream with the global role and scope while MCP acts only on
+  membership streams with the membership's role and source, so the two can
+  disagree on write, delete and dream for a stream other than the primary
+  one; and `scope=private` resolves a stored user record by `user_id`,
+  independently of memberships. When a database contains user records
+  from another system, a host must remove those records before admitting
+  `scope=private`. An ordinary
+  profile read (`memory_profile`,
   `POST /v1/context-pack`) regenerates a
   missing, expired or stale cached profile with a model call for any
   caller who can read, so a host that wants to bound that cost has to

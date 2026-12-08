@@ -100,9 +100,10 @@ pub enum AuthMode {
     /// resolved, the `Authorization` header is not read and no OAuth
     /// endpoints are mounted.
     ///
-    /// Contract: any well-formed attached context is accepted. Its stream,
-    /// memberships, role and admin flag are the host's decision, and every
-    /// protected route checks the caller's authority against them: its own
+    /// Contract: any well-formed and consistent attached context (defined
+    /// below) is accepted. Its stream, memberships, role and admin flag are
+    /// the host's decision. Each protected route checks the caller's
+    /// authority against them: its own
     /// stream and memberships, the role on a shared-scope key, and the admin
     /// flag for the admin-only routes. Those checks are a boundary the host
     /// relies on; the route-authority tests drive non-admin callers, among
@@ -115,12 +116,31 @@ pub enum AuthMode {
     /// caller knows; MCP `memory_history` and `memory_delete` answer an
     /// error, not a refusal, for a chunk the store cannot read; the
     /// shared-scope role entry of the changelog lists the other behaviours
-    /// left as they are. Three limits the host must know. REST decides by the
-    /// context's global role and primary stream, while MCP decides by the
-    /// membership role when a call names a `stream`, so a context whose
-    /// global role and membership role on its own stream differ is decided
-    /// differently by the two, and the host should attach contexts where
-    /// they agree. An ordinary profile read (`memory_profile`,
+    /// left as they are.
+    ///
+    /// Guarantee for the primary stream: REST decides by the context's global
+    /// role and scope, while MCP decides by the membership's role and source
+    /// when a call names a `stream`. The router refuses a context whose
+    /// membership on its own primary stream differs from the global role or
+    /// scope, so REST and MCP use the same role and scope inputs for the
+    /// primary stream, including when a call names it explicitly.
+    ///
+    /// This guarantee applies to the primary stream. Secondary streams
+    /// and stored user records follow these route rules:
+    /// - Without the admin flag, a membership on another stream is reachable
+    ///   over MCP, decided by that membership's role and source, but not over
+    ///   REST, except through the reads of `POST /v1/ambient` and of
+    ///   `scope=shared`.
+    /// - With the admin flag, REST acts on any stream with the context's
+    ///   global role and scope, while MCP acts only on membership streams,
+    ///   with the membership's role and source; the two can disagree on
+    ///   write, delete and dream for a stream other than the primary one.
+    /// - `scope=private` resolves a stored user record by `user_id`,
+    ///   independently of memberships. When a database contains user records
+    ///   from another system, a host must remove those records before
+    ///   admitting `scope=private`.
+    ///
+    /// Other limits the host must know. An ordinary profile read (`memory_profile`,
     /// `POST /v1/context-pack`) regenerates a missing, expired or stale
     /// cached profile with a model call for any caller who can read, so a
     /// host that wants to bound that cost has to bound it itself. Over MCP an
@@ -140,8 +160,16 @@ pub enum AuthMode {
     /// The accepted alphabet is ASCII letters and digits plus `_ - . @`, 1 to
     /// 128 bytes, so a host maps or hashes subjects that contain other
     /// characters (such as `|` or `:`) before attaching them.
-    /// A malformed context is a bug in the host and is refused with 500 and
-    /// an ERROR line on the `audit` target. Refusals of requests without a
+    /// Consistent means: no stream id appears in `memberships` more than
+    /// once, and the membership on `stream_id` has the context's `role` and
+    /// has its `scope` as `source`. The admin flag is not compared with the
+    /// role (a role on a stream is not instance administration), and
+    /// memberships on other streams may carry any role and source.
+    /// [`AuthContext::single_stream`](crate::auth::AuthContext::single_stream)
+    /// always builds a consistent context.
+    /// A malformed or inconsistent context is a bug in the host and is
+    /// refused with 500 and an ERROR line on the `audit` target, whose
+    /// `check` field names the first failed check. Refusals of requests without a
     /// context are not logged above DEBUG by the router; the host logs its
     /// own authentication failures.
     External,
