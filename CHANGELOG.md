@@ -37,7 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decides by the context's global role and scope while MCP decides by the
   membership's role and source when a call names a `stream`; because an
   inconsistent context is refused, both use the same role and scope inputs
-  for the primary stream. For a caller without the admin flag, a
+  for the primary stream. The guarantee applies to that stream. For a
+  caller without the admin flag, a
   membership on another stream is reachable over MCP (decided by
   that membership) but not over REST, except through the reads of
   `POST /v1/ambient` and `scope=shared`; with the admin flag, REST acts on
@@ -46,8 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   disagree on write, delete and dream for a stream other than the primary
   one; and `scope=private` resolves a stored user record by `user_id`,
   independently of memberships. When a database contains user records
-  from another system, a host can admit `scope=private` after removing
-  those records. An ordinary
+  from another system, a host must remove those records before admitting
+  `scope=private`. An ordinary
   profile read (`memory_profile`,
   `POST /v1/context-pack`) regenerates a
   missing, expired or stale cached profile with a model call for any

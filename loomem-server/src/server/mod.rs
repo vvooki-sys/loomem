@@ -102,7 +102,8 @@ pub enum AuthMode {
     ///
     /// Contract: any well-formed and consistent attached context (defined
     /// below) is accepted. Its stream, memberships, role and admin flag are
-    /// the host's decision, and every protected route checks the caller's authority against them: its own
+    /// the host's decision. Each protected route checks the caller's
+    /// authority against them: its own
     /// stream and memberships, the role on a shared-scope key, and the admin
     /// flag for the admin-only routes. Those checks are a boundary the host
     /// relies on; the route-authority tests drive non-admin callers, among
@@ -124,7 +125,8 @@ pub enum AuthMode {
     /// scope, so REST and MCP use the same role and scope inputs for the
     /// primary stream, including when a call names it explicitly.
     ///
-    /// Secondary streams and user records follow the existing route rules:
+    /// This guarantee applies to the primary stream. Secondary streams
+    /// and stored user records follow these route rules:
     /// - Without the admin flag, a membership on another stream is reachable
     ///   over MCP, decided by that membership's role and source, but not over
     ///   REST, except through the reads of `POST /v1/ambient` and of
@@ -135,8 +137,8 @@ pub enum AuthMode {
     ///   write, delete and dream for a stream other than the primary one.
     /// - `scope=private` resolves a stored user record by `user_id`,
     ///   independently of memberships. When a database contains user records
-    ///   from another system, a host can admit `scope=private` after removing
-    ///   those records.
+    ///   from another system, a host must remove those records before
+    ///   admitting `scope=private`.
     ///
     /// Other limits the host must know. An ordinary profile read (`memory_profile`,
     /// `POST /v1/context-pack`) regenerates a missing, expired or stale
