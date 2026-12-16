@@ -214,6 +214,10 @@ tcp_keepalive_secs = 30       # TCP keep-alive probe interval for pooled connect
 #   timeout_floor_secs = 0         # raise the timeout of background calls (extraction, NER,
 #                                  # compression, profile, dream, …) to at least this (0 = unchanged);
 #                                  # keep [worker.consolidation] timeout_secs above it
+#   structured_output = true       # knowledge extraction sends its reply format as
+#                                  # response_format: json_schema (strict); for servers that
+#                                  # enforce it (e.g. Ollama). A server that rejects the field
+#                                  # fails the extraction call: set it back to false
 # The reasoning_effort list is the union of values the Chat Completions
 # reference documents; a given model may reject part of it with a 400
 # (gpt-6-luna accepts none | low | medium | high | xhigh and rejects
@@ -255,6 +259,9 @@ completion_tokens_floor = 2000
 # # A small model on CPU can need minutes per background call, more than
 # # the call sites' own timeouts.
 # timeout_floor_secs = 300
+# # Small local models leave out reply fields (e.g. `confidence`); the
+# # schema makes Ollama return every field.
+# structured_output = true
 #
 # [llm.providers.openrouter]
 # base_url = "https://openrouter.ai/api/v1"

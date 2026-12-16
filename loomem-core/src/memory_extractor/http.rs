@@ -1,6 +1,6 @@
 //! HTTP transport; local metering is available only in evaluation builds.
 
-use super::{ChatHttpReply, ExtractionChat};
+use super::{schema, ChatHttpReply, ExtractionChat, KnowledgeExtractionConfig};
 use crate::llm_provider::ResolvedProvider;
 use anyhow::{Context, Result};
 use reqwest::Client;
@@ -10,11 +10,37 @@ use std::time::Duration;
 pub struct HttpExtractionChat<'a> {
     client: &'a Client,
     provider: ResolvedProvider,
+    /// `Some` only when the provider sets `structured_output`.
+    response_format: Option<serde_json::Value>,
 }
 
 impl<'a> HttpExtractionChat<'a> {
-    pub fn new(client: &'a Client, provider: ResolvedProvider) -> Self {
-        Self { client, provider }
+    /// The reply schema comes from `extraction_config`'s fact types, so every
+    /// caller sends the same format.
+    pub fn new(
+        client: &'a Client,
+        provider: ResolvedProvider,
+        extraction_config: &KnowledgeExtractionConfig,
+    ) -> Self {
+        let response_format = provider
+            .chat
+            .structured_output
+            .then(|| schema::response_format(&schema::fact_type_keys(extraction_config)));
+        Self {
+            client,
+            provider,
+            response_format,
+        }
+    }
+
+    /// The body to send: the provider options applied, plus `response_format`
+    /// when set. Without it the body is today's request, byte for byte.
+    fn request_body(&self, request_body: &serde_json::Value) -> serde_json::Value {
+        let mut body = self.provider.chat_body(request_body.clone());
+        if let (Some(format), Some(obj)) = (&self.response_format, body.as_object_mut()) {
+            obj.insert("response_format".to_string(), format.clone());
+        }
+        body
     }
 }
 
@@ -26,7 +52,7 @@ impl ExtractionChat for HttpExtractionChat<'_> {
         // Clone captures so the future owns them (Send, no borrow across await).
         let client = self.client.clone();
         let provider = self.provider.clone();
-        let body = provider.chat_body(request_body.clone());
+        let body = self.request_body(request_body);
         async move {
             let provider_url = provider.chat_completions_url();
             let endpoint = endpoint(&provider_url)?;
@@ -138,9 +164,95 @@ fn is_local_metering_url(url: &reqwest::Url) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{schema, KnowledgeExtractionConfig};
     use super::*;
 
     const PROVIDER_URL: &str = "https://api.openai.com/v1/chat/completions";
+
+    fn provider(base_url: &str, structured_output: bool) -> ResolvedProvider {
+        ResolvedProvider {
+            name: "local".to_string(),
+            base_url: base_url.to_string(),
+            api_key: None,
+            chat: crate::llm_provider::ChatCapabilities {
+                structured_output,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn request() -> serde_json::Value {
+        super::super::build_extraction_request("m", "sys", 0, "chunk", 2000)
+    }
+
+    /// Flag off: the body is what the provider options make of today's
+    /// request, byte for byte; the built-in `openai` provider too.
+    #[test]
+    fn body_without_the_flag_is_unchanged() {
+        let client = Client::new();
+        let config = KnowledgeExtractionConfig::default();
+        // The built-in `openai` provider as resolution returns it without a
+        // `[llm.providers.openai]` entry: default (identity) options.
+        let openai = ResolvedProvider {
+            name: crate::llm_provider::BUILTIN_OPENAI.to_string(),
+            base_url: crate::llm_provider::OPENAI_BASE_URL.to_string(),
+            api_key: Some("k".to_string()),
+            chat: Default::default(),
+        };
+        for provider in [provider("http://x/v1", false), openai] {
+            let expected = provider.chat_body(request());
+            let chat = HttpExtractionChat::new(&client, provider, &config);
+            assert_eq!(
+                serde_json::to_string(&chat.request_body(&request())).unwrap(),
+                serde_json::to_string(&expected).unwrap()
+            );
+        }
+    }
+
+    /// Flag on: exactly one extra key, `response_format`, with the schema of
+    /// the configured fact types.
+    #[test]
+    fn body_with_the_flag_adds_only_the_response_format() {
+        let client = Client::new();
+        let config = KnowledgeExtractionConfig::default();
+        let chat = HttpExtractionChat::new(&client, provider("http://x/v1", true), &config);
+        let mut body = chat.request_body(&request());
+        let format = body
+            .as_object_mut()
+            .unwrap()
+            .remove("response_format")
+            .expect("response_format");
+        assert_eq!(
+            format,
+            schema::response_format(&schema::fact_type_keys(&config))
+        );
+        assert_eq!(body, request());
+    }
+
+    /// The flagged request reaches the provider with the schema.
+    #[tokio::test]
+    async fn flagged_request_reaches_the_provider_with_the_schema() {
+        let reply =
+            r#"{"choices":[{"finish_reason":"stop","message":{"content":"{\"facts\":[]}"}}]}"#;
+        let (base_url, server) =
+            crate::test_http::serve_once_capturing("200 OK", reply, None).await;
+        let client = Client::new();
+        let config = KnowledgeExtractionConfig::default();
+        let chat = HttpExtractionChat::new(&client, provider(&base_url, true), &config);
+        let answer = tokio::time::timeout(crate::test_http::DEADLINE, chat.chat(&request()))
+            .await
+            .expect("chat deadline")
+            .unwrap();
+        assert_eq!(answer.status, 200);
+        let sent: serde_json::Value =
+            serde_json::from_str(&crate::test_http::finish_capturing(server).await).unwrap();
+        assert_eq!(sent["response_format"]["type"], "json_schema");
+        assert_eq!(
+            sent["response_format"]["json_schema"]["name"],
+            "extracted_facts"
+        );
+        assert_eq!(sent["model"], "m");
+    }
 
     #[cfg(not(feature = "evaluation"))]
     #[test]
