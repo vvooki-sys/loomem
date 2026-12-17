@@ -464,6 +464,7 @@ mod tests {
                 completion_tokens_floor: 0,
                 reasoning_effort: Some("low".into()),
                 timeout_floor_secs: 0,
+                structured_output: false,
             },
         };
         let body = CompletionRequest::new(&provider, "m", request_messages(), 4000, 0.3);

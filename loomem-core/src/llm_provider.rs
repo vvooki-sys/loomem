@@ -38,7 +38,8 @@ pub struct LlmProviderConfig {
     pub api_key_env: Option<String>,
     /// Request options for this provider's models (`omit_temperature`,
     /// `max_completion_tokens`, `completion_tokens_floor`,
-    /// `reasoning_effort`, `timeout_floor_secs`); all off by default.
+    /// `reasoning_effort`, `timeout_floor_secs`, `structured_output`); all off
+    /// by default.
     #[serde(flatten)]
     pub chat: ChatCapabilities,
 }
@@ -309,14 +310,24 @@ pub fn describe(
         None if inline => (OPENAI_BASE_URL.to_string(), "config:api_key".to_string()),
         None => (OPENAI_BASE_URL.to_string(), presence(legacy_key_env)),
     };
-    let floor = providers
-        .get(active)
-        .map_or(0, |p| p.chat.timeout_floor_secs);
-    let floor = match floor {
-        0 => String::new(),
-        secs => format!(", timeout_floor={secs}s"),
+    let options = options_suffix(providers.get(active).map(|p| &p.chat));
+    format!("provider={active}, base_url={base_url}, auth={auth}{options}")
+}
+
+/// The request options shown on the startup line, only those that are set:
+/// `, timeout_floor=<n>s` and `, structured_output=on`.
+fn options_suffix(chat: Option<&ChatCapabilities>) -> String {
+    let Some(chat) = chat else {
+        return String::new();
     };
-    format!("provider={active}, base_url={base_url}, auth={auth}{floor}")
+    let mut suffix = String::new();
+    if chat.timeout_floor_secs > 0 {
+        suffix.push_str(&format!(", timeout_floor={}s", chat.timeout_floor_secs));
+    }
+    if chat.structured_output {
+        suffix.push_str(", structured_output=on");
+    }
+    suffix
 }
 
 #[cfg(test)]
@@ -681,6 +692,20 @@ mod tests {
         assert_eq!(
             describe("ollama", &p, None, "OPENAI_API_KEY", env(&[])),
             "provider=ollama, base_url=http://localhost:11434/v1, auth=none, timeout_floor=300s"
+        );
+    }
+
+    #[test]
+    fn describe_shows_structured_output_only_when_set() {
+        let mut p = providers(&[("ollama", "http://localhost:11434/v1", None)]);
+        assert!(!describe("ollama", &p, None, "OPENAI_API_KEY", env(&[])).contains("structured"));
+        if let Some(entry) = p.get_mut("ollama") {
+            entry.chat.timeout_floor_secs = 300;
+            entry.chat.structured_output = true;
+        }
+        assert_eq!(
+            describe("ollama", &p, None, "OPENAI_API_KEY", env(&[])),
+            "provider=ollama, base_url=http://localhost:11434/v1, auth=none, timeout_floor=300s, structured_output=on"
         );
     }
 
