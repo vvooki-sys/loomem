@@ -144,7 +144,11 @@ async fn extract_with_configured_chat(
             ));
         }
     };
-    let chat = loomem_core::memory_extractor::HttpExtractionChat::new(&state.http_client, provider);
+    let chat = loomem_core::memory_extractor::HttpExtractionChat::new(
+        &state.http_client,
+        provider,
+        &state.config.knowledge_extraction,
+    );
     extract(&chat, &RealPersistence, context).await
 }
 
@@ -438,6 +442,8 @@ mod grounding_tests;
 mod prompt_variant_tests;
 #[cfg(test)]
 mod stage1_acceptance_tests;
+#[cfg(test)]
+mod structured_output_tests;
 #[cfg(test)]
 mod tests;
 

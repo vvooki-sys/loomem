@@ -1,6 +1,7 @@
 //! HTTP transport; local metering is available only in evaluation builds.
 
-use super::{ChatHttpReply, ExtractionChat};
+use super::schema::{self, OrderedJson};
+use super::{ChatHttpReply, ExtractionChat, KnowledgeExtractionConfig};
 use crate::llm_provider::ResolvedProvider;
 use anyhow::{Context, Result};
 use reqwest::Client;
@@ -10,11 +11,45 @@ use std::time::Duration;
 pub struct HttpExtractionChat<'a> {
     client: &'a Client,
     provider: ResolvedProvider,
+    /// `Some` only when the provider sets `structured_output`.
+    response_format: Option<OrderedJson>,
 }
 
 impl<'a> HttpExtractionChat<'a> {
-    pub fn new(client: &'a Client, provider: ResolvedProvider) -> Self {
-        Self { client, provider }
+    /// The reply schema comes from `extraction_config`'s fact types, so every
+    /// caller sends the same format.
+    pub fn new(
+        client: &'a Client,
+        provider: ResolvedProvider,
+        extraction_config: &KnowledgeExtractionConfig,
+    ) -> Self {
+        let response_format = provider
+            .chat
+            .structured_output
+            .then(|| schema::response_format(&schema::fact_type_keys(extraction_config)));
+        Self {
+            client,
+            provider,
+            response_format,
+        }
+    }
+
+    /// The body to send: the provider options applied, plus `response_format`
+    /// last, with its key order kept. Without it the body is today's
+    /// request, byte for byte.
+    fn request_body(&self, request_body: &serde_json::Value) -> OrderedJson {
+        let body = self.provider.chat_body(request_body.clone());
+        match (&self.response_format, body) {
+            (Some(format), serde_json::Value::Object(map)) => {
+                let mut entries: Vec<(String, OrderedJson)> = map
+                    .into_iter()
+                    .map(|(key, value)| (key, OrderedJson::Leaf(value)))
+                    .collect();
+                entries.push(("response_format".to_string(), format.clone()));
+                OrderedJson::Object(entries)
+            }
+            (_, body) => OrderedJson::Leaf(body),
+        }
     }
 }
 
@@ -26,7 +61,12 @@ impl ExtractionChat for HttpExtractionChat<'_> {
         // Clone captures so the future owns them (Send, no borrow across await).
         let client = self.client.clone();
         let provider = self.provider.clone();
-        let body = provider.chat_body(request_body.clone());
+        let body = self.request_body(request_body);
+        // `chat_body` leaves `model` as it is.
+        let model = request_body["model"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
         async move {
             let provider_url = provider.chat_completions_url();
             let endpoint = endpoint(&provider_url)?;
@@ -36,9 +76,8 @@ impl ExtractionChat for HttpExtractionChat<'_> {
                 .header("Content-Type", "application/json")
                 .json(&body)
                 .timeout(timeout);
-            let model = body["model"].as_str().unwrap_or_default();
             let response = provider
-                .send_chat(request, "memory_extractor", model)
+                .send_chat(request, "memory_extractor", &model)
                 .await
                 .context("Failed to send extraction request")?;
             let status = response.status().as_u16();
@@ -138,9 +177,84 @@ fn is_local_metering_url(url: &reqwest::Url) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{schema, KnowledgeExtractionConfig};
     use super::*;
 
     const PROVIDER_URL: &str = "https://api.openai.com/v1/chat/completions";
+
+    fn provider(base_url: &str, structured_output: bool) -> ResolvedProvider {
+        ResolvedProvider {
+            name: "local".to_string(),
+            base_url: base_url.to_string(),
+            api_key: None,
+            chat: crate::llm_provider::ChatCapabilities {
+                structured_output,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn request() -> serde_json::Value {
+        super::super::build_extraction_request("m", "sys", 0, "chunk", 2000)
+    }
+
+    /// Flag off: the body is what the provider options make of today's
+    /// request, byte for byte; the built-in `openai` provider too.
+    #[test]
+    fn body_without_the_flag_is_unchanged() {
+        let client = Client::new();
+        let config = KnowledgeExtractionConfig::default();
+        // The built-in `openai` provider as resolution returns it without a
+        // `[llm.providers.openai]` entry: default (identity) options.
+        let openai = ResolvedProvider {
+            name: crate::llm_provider::BUILTIN_OPENAI.to_string(),
+            base_url: crate::llm_provider::OPENAI_BASE_URL.to_string(),
+            api_key: Some("k".to_string()),
+            chat: Default::default(),
+        };
+        for provider in [provider("http://x/v1", false), openai] {
+            let expected = provider.chat_body(request());
+            let chat = HttpExtractionChat::new(&client, provider, &config);
+            assert_eq!(
+                serde_json::to_string(&chat.request_body(&request())).unwrap(),
+                serde_json::to_string(&expected).unwrap()
+            );
+        }
+    }
+
+    /// Flag on: exactly one extra key, `response_format`, with the schema of
+    /// the configured fact types.
+    #[test]
+    fn body_with_the_flag_adds_only_the_response_format() {
+        let client = Client::new();
+        let config = KnowledgeExtractionConfig::default();
+        let chat = HttpExtractionChat::new(&client, provider("http://x/v1", true), &config);
+        let mut body = serde_json::to_value(chat.request_body(&request())).unwrap();
+        let format = body
+            .as_object_mut()
+            .unwrap()
+            .remove("response_format")
+            .expect("response_format");
+        assert_eq!(
+            format,
+            serde_json::to_value(schema::response_format(&schema::fact_type_keys(&config)))
+                .unwrap()
+        );
+        assert_eq!(body, request());
+    }
+
+    /// The bytes sent keep the schema's field order: `content` comes before
+    /// `confidence`, as in the prompt.
+    #[test]
+    fn wire_body_keeps_the_schema_field_order() {
+        let client = Client::new();
+        let config = KnowledgeExtractionConfig::default();
+        let chat = HttpExtractionChat::new(&client, provider("http://x/v1", true), &config);
+        let wire = serde_json::to_string(&chat.request_body(&request())).unwrap();
+        let content = wire.find("\"content\":{\"type\"").expect("content");
+        let confidence = wire.find("\"confidence\":{\"type\"").expect("confidence");
+        assert!(content < confidence, "{wire}");
+    }
 
     #[cfg(not(feature = "evaluation"))]
     #[test]

@@ -980,6 +980,7 @@ mod tests {
                 completion_tokens_floor: 2000,
                 reasoning_effort: Some("low".into()),
                 timeout_floor_secs: 0,
+                structured_output: false,
             },
         };
         let body = CompletionRequest::new(&provider, "m", messages(), 500);

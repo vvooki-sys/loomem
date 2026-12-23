@@ -16,6 +16,7 @@ mod config_validation;
 mod http;
 mod prompt_variant;
 mod reply;
+mod schema;
 mod temporal_grounding;
 use chunking::extract_chunk_with_split;
 pub use completion::ExtractionOutcome;
@@ -206,12 +207,9 @@ pub fn build_extraction_prompt(
         .collect::<Vec<_>>()
         .join("\n");
 
-    let enum_values = topics
+    let enum_values = schema::fact_type_keys(config)
         .iter()
-        .map(|t| {
-            let key = t.fact_type.as_deref().unwrap_or(t.name.as_str());
-            format!("\"{key}\"")
-        })
+        .map(|key| format!("\"{key}\""))
         .collect::<Vec<_>>()
         .join("|");
 
@@ -489,7 +487,7 @@ pub async fn extract_knowledge(
     let provider = llm_config
         .active_provider()
         .map_err(ExtractionError::Provider)?;
-    let chat = HttpExtractionChat::new(client, provider);
+    let chat = HttpExtractionChat::new(client, provider, extraction_config);
     extract_knowledge_with(
         &chat,
         extraction_config,

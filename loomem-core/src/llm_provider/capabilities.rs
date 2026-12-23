@@ -49,6 +49,12 @@ pub struct ChatCapabilities {
     /// timeouts unchanged. Does not change the request body.
     #[serde(default)]
     pub timeout_floor_secs: u64,
+    /// Send the extraction reply format as `response_format: json_schema`
+    /// (strict), so a server that enforces it makes the model return every
+    /// field. Read only by the knowledge-extraction call
+    /// (`memory_extractor::HttpExtractionChat`); [`Self::apply`] ignores it.
+    #[serde(default)]
+    pub structured_output: bool,
 }
 
 /// The output cap of one request after [`ChatCapabilities`] were applied.
@@ -263,6 +269,7 @@ mod tests {
             completion_tokens_floor: 2000,
             reasoning_effort: Some("low".into()),
             timeout_floor_secs: 0,
+            structured_output: false,
         };
         let after = caps.apply(body());
         assert_eq!(
@@ -313,6 +320,25 @@ mod tests {
             serde_json::to_string(&before).unwrap()
         );
         let parsed: ChatCapabilities = toml::from_str("timeout_floor_secs = 300\n").unwrap();
+        assert_eq!(parsed, caps);
+    }
+
+    /// `structured_output` changes only the extraction body (see
+    /// `memory_extractor::HttpExtractionChat`); `apply` ignores it.
+    #[test]
+    fn structured_output_alone_leaves_the_body_untouched() {
+        let caps = ChatCapabilities {
+            structured_output: true,
+            ..ChatCapabilities::default()
+        };
+        assert!(!caps.is_default());
+        let before = body();
+        let after = caps.apply(before.clone());
+        assert_eq!(
+            serde_json::to_string(&after).unwrap(),
+            serde_json::to_string(&before).unwrap()
+        );
+        let parsed: ChatCapabilities = toml::from_str("structured_output = true\n").unwrap();
         assert_eq!(parsed, caps);
     }
 

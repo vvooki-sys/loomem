@@ -18,6 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   budgets. The default `0` changes nothing. The startup line shows
   `timeout_floor=<n>s` when it is set. A consolidation pass stays bounded by
   `[worker.consolidation] timeout_secs`, so set it above the floor.
+- `[llm.providers.<name>] structured_output = true` makes knowledge
+  extraction (`memory_ingest` and the admin reprocess) send its reply format
+  as a strict `response_format: json_schema`. A server that enforces it,
+  such as Ollama (checked with 0.21.2), then returns every fact field: small local models such as
+  qwen2.5:3b otherwise leave out `confidence`, and the whole chunk fails to
+  parse. The reply still goes through the same strict parse. A server that
+  rejects the field fails the extraction call with its status; there is no
+  retry without the schema. The default `false` sends the request unchanged.
+  The startup line shows `structured_output=on` when it is set. Other LLM
+  calls do not use the flag.
 - `loomem-server` can be embedded in an application (the host) that
   authenticates requests itself. The `server` module exposes `build_state`,
   `BuiltState`, `api_router` (every API and MCP route with its layers and
