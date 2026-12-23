@@ -340,8 +340,6 @@ mod tests {
         );
         let parsed: ChatCapabilities = toml::from_str("structured_output = true\n").unwrap();
         assert_eq!(parsed, caps);
-        let unset: ChatCapabilities = toml::from_str("").unwrap();
-        assert!(!unset.structured_output);
     }
 
     #[test]

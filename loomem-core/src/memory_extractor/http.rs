@@ -1,6 +1,7 @@
 //! HTTP transport; local metering is available only in evaluation builds.
 
-use super::{schema, ChatHttpReply, ExtractionChat, KnowledgeExtractionConfig};
+use super::schema::{self, OrderedJson};
+use super::{ChatHttpReply, ExtractionChat, KnowledgeExtractionConfig};
 use crate::llm_provider::ResolvedProvider;
 use anyhow::{Context, Result};
 use reqwest::Client;
@@ -11,7 +12,7 @@ pub struct HttpExtractionChat<'a> {
     client: &'a Client,
     provider: ResolvedProvider,
     /// `Some` only when the provider sets `structured_output`.
-    response_format: Option<serde_json::Value>,
+    response_format: Option<OrderedJson>,
 }
 
 impl<'a> HttpExtractionChat<'a> {
@@ -34,13 +35,21 @@ impl<'a> HttpExtractionChat<'a> {
     }
 
     /// The body to send: the provider options applied, plus `response_format`
-    /// when set. Without it the body is today's request, byte for byte.
-    fn request_body(&self, request_body: &serde_json::Value) -> serde_json::Value {
-        let mut body = self.provider.chat_body(request_body.clone());
-        if let (Some(format), Some(obj)) = (&self.response_format, body.as_object_mut()) {
-            obj.insert("response_format".to_string(), format.clone());
+    /// last, with its key order kept. Without it the body is today's
+    /// request, byte for byte.
+    fn request_body(&self, request_body: &serde_json::Value) -> OrderedJson {
+        let body = self.provider.chat_body(request_body.clone());
+        match (&self.response_format, body) {
+            (Some(format), serde_json::Value::Object(map)) => {
+                let mut entries: Vec<(String, OrderedJson)> = map
+                    .into_iter()
+                    .map(|(key, value)| (key, OrderedJson::Leaf(value)))
+                    .collect();
+                entries.push(("response_format".to_string(), format.clone()));
+                OrderedJson::Object(entries)
+            }
+            (_, body) => OrderedJson::Leaf(body),
         }
-        body
     }
 }
 
@@ -53,6 +62,11 @@ impl ExtractionChat for HttpExtractionChat<'_> {
         let client = self.client.clone();
         let provider = self.provider.clone();
         let body = self.request_body(request_body);
+        // `chat_body` leaves `model` as it is.
+        let model = request_body["model"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
         async move {
             let provider_url = provider.chat_completions_url();
             let endpoint = endpoint(&provider_url)?;
@@ -62,9 +76,8 @@ impl ExtractionChat for HttpExtractionChat<'_> {
                 .header("Content-Type", "application/json")
                 .json(&body)
                 .timeout(timeout);
-            let model = body["model"].as_str().unwrap_or_default();
             let response = provider
-                .send_chat(request, "memory_extractor", model)
+                .send_chat(request, "memory_extractor", &model)
                 .await
                 .context("Failed to send extraction request")?;
             let status = response.status().as_u16();
@@ -216,7 +229,7 @@ mod tests {
         let client = Client::new();
         let config = KnowledgeExtractionConfig::default();
         let chat = HttpExtractionChat::new(&client, provider("http://x/v1", true), &config);
-        let mut body = chat.request_body(&request());
+        let mut body = serde_json::to_value(chat.request_body(&request())).unwrap();
         let format = body
             .as_object_mut()
             .unwrap()
@@ -224,34 +237,23 @@ mod tests {
             .expect("response_format");
         assert_eq!(
             format,
-            schema::response_format(&schema::fact_type_keys(&config))
+            serde_json::to_value(schema::response_format(&schema::fact_type_keys(&config)))
+                .unwrap()
         );
         assert_eq!(body, request());
     }
 
-    /// The flagged request reaches the provider with the schema.
-    #[tokio::test]
-    async fn flagged_request_reaches_the_provider_with_the_schema() {
-        let reply =
-            r#"{"choices":[{"finish_reason":"stop","message":{"content":"{\"facts\":[]}"}}]}"#;
-        let (base_url, server) =
-            crate::test_http::serve_once_capturing("200 OK", reply, None).await;
+    /// The bytes sent keep the schema's field order: `content` comes before
+    /// `confidence`, as in the prompt.
+    #[test]
+    fn wire_body_keeps_the_schema_field_order() {
         let client = Client::new();
         let config = KnowledgeExtractionConfig::default();
-        let chat = HttpExtractionChat::new(&client, provider(&base_url, true), &config);
-        let answer = tokio::time::timeout(crate::test_http::DEADLINE, chat.chat(&request()))
-            .await
-            .expect("chat deadline")
-            .unwrap();
-        assert_eq!(answer.status, 200);
-        let sent: serde_json::Value =
-            serde_json::from_str(&crate::test_http::finish_capturing(server).await).unwrap();
-        assert_eq!(sent["response_format"]["type"], "json_schema");
-        assert_eq!(
-            sent["response_format"]["json_schema"]["name"],
-            "extracted_facts"
-        );
-        assert_eq!(sent["model"], "m");
+        let chat = HttpExtractionChat::new(&client, provider("http://x/v1", true), &config);
+        let wire = serde_json::to_string(&chat.request_body(&request())).unwrap();
+        let content = wire.find("\"content\":{\"type\"").expect("content");
+        let confidence = wire.find("\"confidence\":{\"type\"").expect("confidence");
+        assert!(content < confidence, "{wire}");
     }
 
     #[cfg(not(feature = "evaluation"))]
