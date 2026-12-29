@@ -41,7 +41,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Cache cargo registry + build
-        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
+        uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
         with:
           key: ${{ matrix.target }}
 
@@ -114,7 +114,7 @@ jobs:
           rm dist/*.sha256
 
       - name: Create release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           files: |
             dist/*.tar.gz
